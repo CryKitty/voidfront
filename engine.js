@@ -1,27 +1,7 @@
+import { Clash, clashSpecs } from "./clash.js";
 import { Basin } from "./terrain.js";
-// Ore, plasma, hull, producer, speed, range, damage, cooldown, rank
-export const specs = {
-  HQ: [500, 100, 1800, null, 0, 100, 12, 1],
-  Refinery: [100, 0, 450],
-  Barracks: [140, 0, 550],
-  Factory: [225, 65, 650, "Barracks"],
-  "Supply Depot": [100, 0, 350],
-  Turret: [130, 35, 420, null, 0, 122, 22, 1],
-  "Tech Lab": [180, 90, 420, "Factory"],
-  Harvester: [80, 0, 135, "HQ", 31],
-  Trooper: [55, 0, 85, "Barracks", 24, 79, 11, 0.85],
-  Lancer: [90, 20, 80, "Barracks", 22, 113, 17, 1.35],
-  Wraith: [115, 35, 118, "Factory", 48, 73, 16, 0.75],
-  Bulwark: [175, 65, 340, "Factory", 16, 95, 34, 1.45],
-  "Siege Coil": [240, 105, 150, "Factory", 14, 168, 68, 2.5, 3],
-  Welder: [110, 35, 135, "Factory", 29, 54],
-  Damage: [155, 70, 0, "Tech Lab"],
-  Armor: [155, 70, 0, "Tech Lab"],
-  "Damage II": [220, 110, 0, "Tech Lab", 0, 0, 0, 0, 2],
-  "Armor II": [220, 110, 0, "Tech Lab", 0, 0, 0, 0, 2],
-};
-export const names = Object.keys(specs),
-  dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+import { specs, dist, names, unitTypes } from "./roster.js";
+export { specs, dist, names, unitTypes };
 export const missions = [
   {
     name: "01 / First Light",
@@ -36,7 +16,7 @@ export const missions = [
   },
 ];
 export const rank = (xp) => 1 + Math.floor(xp / 100);
-export const unitTypes = names.filter((t) => specs[t][4]);
+
 export const research = names.filter((t) => !specs[t][2]);
 export const queueCap = 5;
 export const buildSeconds = (ore, plasma) => Math.sqrt(ore + plasma) - 1;
@@ -68,6 +48,11 @@ export class Game {
     this.fx = [];
     this.shots = [];
     this.numbers = [];
+    if (mode === "Hero Clash") {
+      this.rate = 1;
+      this.clash = new Clash(this);
+      return;
+    }
     this.sides = [0, 1].map((i) => {
       const home = this.add(i, "HQ", i ? this.w - 156 : 156, this.h / 2);
       const point = (x, y) => ({ x: home.x + (i ? -x : x), y: home.y + y });
@@ -91,7 +76,8 @@ export class Game {
     });
   }
   add(side, type, x, y) {
-    const [, , hp, , speed, range, damage, cool] = specs[type];
+    const [, , hp, , speed, range, damage, cool] =
+      specs[type] ?? clashSpecs[type];
     const u = {
       side,
       type,
@@ -119,10 +105,24 @@ export class Game {
   own(i) {
     return this.units.filter((u) => u.side === i);
   }
+  groups(i = 0) {
+    const counts = this.counts(i);
+    const combat = unitTypes.reduce(
+      (n, t) => n + (specs[t][6] ? counts[t] : 0),
+      0,
+    );
+    return [
+      ...unitTypes
+        .filter((t) => counts[t] > 0)
+        .map((type) => ({ type, n: counts[type] })),
+      ...(combat ? [{ type: null, n: combat }] : []),
+    ];
+  }
   counts(i = 0) {
     const counts = Object.fromEntries(unitTypes.map((t) => [t, 0]));
     for (const u of this.units)
-      if (u.side === i && u.speed && u.hp > 0) counts[u.type]++;
+      if (u.side === i && u.speed && u.hp > 0 && u.type !== "Hero")
+        counts[u.type]++;
     return counts;
   }
   active(i) {
@@ -192,8 +192,11 @@ export class Game {
       b = this.sides[i];
     b.ore -= o;
     b.plasma -= g;
-    if (!h) b.tech.push(t);
-    else if (s) {
+    if (!h) {
+      b.tech.push(t);
+      const lab = producer ?? this.active(i).find((u) => u.type === "Tech Lab");
+      lab.activeUntil = this.time + 2;
+    } else if (s) {
       const building =
         producer ??
         this.active(i)
@@ -326,7 +329,8 @@ export class Game {
       shot.age += seconds;
       if (shot.age < shot.duration) return true;
       const v = shot.target;
-      if (v.hp > 0) {
+      if (this.clash) this.clash.impact(shot);
+      else if (v.hp > 0) {
         v.hp -= shot.damage;
         this.float(
           v,
@@ -345,6 +349,7 @@ export class Game {
   }
   tick(dt) {
     if (this.result) return;
+    if (this.clash) return this.clash.tick(dt);
     const seconds = dt;
     dt *= this.rate;
     let prev = this.time;
@@ -417,6 +422,7 @@ export class Game {
               u.load === "Ore" ? "#87ffd8" : "#e6acff",
             );
             b.mined++;
+            drop.activeUntil = this.time + 2;
             u.load = null;
           } else if ((u.work = (u.work || 0) + dt) >= 2) {
             u.load = u.field.type;
@@ -443,6 +449,7 @@ export class Game {
           stop = u.range + goal.r;
         }
         if (!target && !goal && u.raid) goal = enemy;
+        u.tracking = target;
         if (target) {
           goal = target;
           stop = u.range + target.r;
@@ -462,38 +469,7 @@ export class Game {
         }
       }
       if (!u.speed || u.hp <= 0) continue;
-      u.destinationPoint = null;
-      if (goal) {
-        if (!this.grid.open(goal) && goal === u.move)
-          goal = u.move = this.grid.nearest(goal);
-        const distance = dist(u, goal);
-        if (distance > stop + 0.01) {
-          u.destinationPoint = goal;
-          const point = this.grid.waypoint(u, goal);
-          const d = dist(u, point);
-          if (d > 0) {
-            const f =
-              Math.min(point === goal ? distance - stop : d, dt * u.speed) / d;
-            u.x += (point.x - u.x) * f;
-            u.y += (point.y - u.y) * f;
-          }
-        } else if (goal === u.move) u.move = null;
-      }
-      const prevPos = { x: u.x, y: u.y };
-      for (let v of allies) {
-        if (u.field || v === u || !v.speed || Math.abs(u.x - v.x) > 30)
-          continue;
-        let d = dist(u, v),
-          over = (u.r + v.r) * 0.84 - d;
-        if (over > 0) {
-          u.x += d ? ((u.x - v.x) / d) * over * 0.18 : 0.4;
-          u.y += d ? ((u.y - v.y) / d) * over * 0.18 : 0.2;
-        }
-      }
-      if (!this.grid.open(u) || !this.grid.clear(prevPos, u))
-        Object.assign(u, prevPos);
-      u.x = Math.max(8, Math.min(this.w - 8, u.x));
-      u.y = Math.max(8, Math.min(this.h - 8, u.y));
+      this.moveUnit(u, goal, stop, dt, allies);
     }
     this.units = this.units.filter((u) => u.hp > 0);
     if (this.sides[0].home.hp <= 0) this.result = "Defeat";
@@ -504,5 +480,38 @@ export class Game {
         this.next = this.time;
       } else this.result = "Victory";
     }
+  }
+  moveUnit(u, goal, stop, dt, allies) {
+    u.destinationPoint = null;
+    if (goal) {
+      if (!this.grid.open(goal) && goal === u.move)
+        goal = u.move = this.grid.nearest(goal);
+      const distance = dist(u, goal);
+      if (distance > stop + 0.01) {
+        u.destinationPoint = goal;
+        const point = this.grid.waypoint(u, goal);
+        const d = dist(u, point);
+        if (d > 0) {
+          const f =
+            Math.min(point === goal ? distance - stop : d, dt * u.speed) / d;
+          u.x += (point.x - u.x) * f;
+          u.y += (point.y - u.y) * f;
+        }
+      } else if (goal === u.move) u.move = null;
+    }
+    const prevPos = { x: u.x, y: u.y };
+    for (let v of allies) {
+      if (u.field || v === u || !v.speed || Math.abs(u.x - v.x) > 30) continue;
+      let d = dist(u, v),
+        over = (u.r + v.r) * 0.84 - d;
+      if (over > 0) {
+        u.x += d ? ((u.x - v.x) / d) * over * 0.18 : 0.4;
+        u.y += d ? ((u.y - v.y) / d) * over * 0.18 : 0.2;
+      }
+    }
+    if (!this.grid.open(u) || !this.grid.clear(prevPos, u))
+      Object.assign(u, prevPos);
+    u.x = Math.max(8, Math.min(this.w - 8, u.x));
+    u.y = Math.max(8, Math.min(this.h - 8, u.y));
   }
 }

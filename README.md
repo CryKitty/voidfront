@@ -19,6 +19,12 @@ Barracks train Troopers and anti-armor Lancers. A Factory adds Wraiths and Welde
 
 Rank and control preferences stay in this browser's localStorage. Completed matches earn one XP per six seconds plus 100 for victory or 40 for defeat. Each 100 XP adds a rank. Ranks 2–5 unlock tier II research, Siege Coil, hard AI and a harder campaign variant respectively. Add mission definitions in the missions array in engine.js.
 
+## Hero Clash
+
+Choose Deploy → Hero Clash to lead Commander Vale. Tap terrain to move or an enemy to attack, and drag to pan. Hold a gold ruin for five seconds to claim a choice of upgrades. Kills also earn upgrades. Pick one of three while the match runs at 4.5% speed. Upgrades last until the match ends.
+
+Your escorts follow automatically. Use a unit icon or ALL to give one shared order. Tap Hero to recenter, or Calls to cycle through instant Ore purchases. Harvesters deliver directly to Vale. Hold the enemy Pylon ring for ten seconds or defeat the opposing Hero to win. A disabled Pylon remains capturable. Return to your own ring to heal.
+
 ## Tests
 
-Run `node --test` with Node 24. The simulation tests run without a browser.
+Run `node --test` with Node 24. The simulation tests run without a browser. The console DOM test uses the Python 3 standard library.

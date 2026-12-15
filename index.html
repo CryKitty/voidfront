@@ -8,20 +8,19 @@
   <title>VOIDFRONT</title>
   <link rel="stylesheet" href="style.css" />
   <body>
-    <header id="status" hidden>
-      <strong>⩔ VOIDFRONT</strong><span id="clock"></span><b id="ore"></b
-      ><b id="gas"></b><b id="cap"></b
-      ><button id="pause" aria-label="Pause">II</button>
-    </header>
     <main id="battle" hidden>
       <section>
         <canvas id="field"></canvas>
         <div id="hint"></div>
         <div id="toast"></div>
         <div id="description" hidden></div>
-        <div id="groupBar" hidden></div>
       </section>
       <footer>
+        <div id="status" hidden>
+          <span id="clock"></span><b id="ore"></b><b id="gas"></b
+          ><b id="cap"></b><button id="pause" aria-label="Pause">II</button>
+        </div>
+        <div id="groupBar" hidden></div>
         <canvas width="240" height="170" id="map"></canvas>
         <article id="selection"></article>
         <aside>

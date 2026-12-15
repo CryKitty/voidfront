@@ -9,7 +9,7 @@
     bold 15px "Courier New",
     monospace;
   --line: #748057;
-  --hud: clamp(144px, 23dvh, 185px);
+  --hud: clamp(114px, 18.3dvh, 147px);
 }
 body {
   margin: 0;
@@ -117,51 +117,25 @@ progress {
 [hidden] {
   display: none !important;
 }
-/* The status strip is a direct body child. Only the battlefield subtree
-   participates in low-resolution canvas compositing. */
-body {
-  display: grid;
-  height: 100dvh;
-  grid-template-rows: calc(46px + env(safe-area-inset-top, 0px)) minmax(0, 1fr);
-  grid-template-columns: minmax(0, 1fr);
-}
-#status {
-  isolation: isolate;
-  background: #111910;
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-left: max(4px, env(safe-area-inset-left));
-  padding-right: max(4px, env(safe-area-inset-right));
-}
+
 #battle {
   display: grid;
+  height: 100dvh;
   grid-template-rows: minmax(0, 1fr) var(--hud);
   grid-template-columns: minmax(0, 1fr);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
   overflow: hidden;
-  contain: paint;
-  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
-  touch-action: none;
+  touch-action: manipulation;
 }
-header,
-footer {
+#status {
+  grid-area: status;
   display: flex;
   align-items: center;
-  gap: clamp(6px, 2vw, 32px);
-  background: repeating-linear-gradient(#232b1a, #111913 3px);
-  border: 3px ridge var(--line);
-  padding: 0 8px;
-}
-header {
-  position: relative;
-  z-index: 2;
-  background: #111910;
+  justify-content: space-between;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-header strong {
-  font: italic 900 20px Arial;
-  letter-spacing: 2px;
-  margin-right: auto;
+  gap: 2px;
+  font-size: clamp(11px, 1.3vw, 15px);
 }
 #ore {
   color: #82ebd4;
@@ -170,8 +144,10 @@ header strong {
   color: #d7abff;
 }
 #pause {
-  width: 46px;
-  min-height: 35px;
+  min-height: 0;
+  height: 100%;
+  width: 36px;
+  padding: 0;
 }
 section {
   overflow: hidden;
@@ -199,8 +175,7 @@ canvas {
   cursor: crosshair;
 }
 #hint,
-#toast,
-#groupBar {
+#toast {
   position: absolute;
   z-index: 1;
 }
@@ -224,24 +199,36 @@ canvas {
 #toast:empty {
   display: none;
 }
-#groupBar {
-  bottom: 8px;
-  right: 8px;
-  font-size: 12px;
-}
 footer {
   display: grid;
-  grid-template-columns: 18% 34% 1fr;
-  gap: 1%;
-  padding: 5px;
-  align-items: stretch;
-  min-height: 0;
+  isolation: isolate;
+  background: #111910;
+  border-top: 2px ridge var(--line);
+  grid-template-areas: "status status groups" "map card actions";
+  grid-template-columns: 14% 30% minmax(0, 1fr);
+  grid-template-rows: 36px minmax(0, 1fr);
+  gap: 3px;
+  padding: 3px;
+}
+#map {
+  grid-area: map;
+}
+article {
+  grid-area: card;
+}
+aside {
+  grid-area: actions;
+}
+#map,
+article,
+aside {
+  min-width: 0;
 }
 #map,
 article,
 aside {
   min-height: 0;
-  border: 3px ridge #69764f;
+  border: 1px solid #69764f;
   background: #080f0b;
 }
 #map {
@@ -252,12 +239,15 @@ aside {
 article {
   display: flex;
   align-items: center;
-  padding: 6px;
-  gap: 10px;
+  padding: 2px;
+  gap: 4px;
+  font-size: clamp(10px, 1.1vw, 14px);
+  line-height: 1.05;
+  overflow: hidden;
   text-transform: uppercase;
 }
 article canvas {
-  width: 36%;
+  width: 25%;
   max-height: 100%;
   object-fit: contain;
   background: #202a16;
@@ -267,13 +257,15 @@ article div {
 }
 article small {
   display: block;
-  margin: 7px 0;
+  margin: 2px 0;
+  letter-spacing: 0;
+  font-size: inherit;
 }
 aside {
   display: grid;
-  grid-template-rows: 38px 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 4px;
-  padding: 3px;
+  padding: 1px;
 }
 nav,
 #actions {
@@ -289,7 +281,7 @@ aside button {
   overflow: hidden;
 }
 #actions button {
-  font-size: clamp(11px, 1vw, 13px);
+  font-size: clamp(10px, 1vw, 13px);
   line-height: 1.13;
   display: flex;
   flex-direction: column;
@@ -341,51 +333,159 @@ aside button {
 #actions button .short {
   color: #ff7979;
 }
+
+#controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(38px, 60px));
+  grid-auto-rows: 1fr;
+  font-size: 11px;
+}
+#controls:empty {
+  display: none;
+}
 aside:has(nav:empty) {
-  grid-template-rows: 0 1fr;
+  grid-template-columns: 1fr;
+}
+#controls button:only-child {
+  grid-column: 1/-1;
+}
+#controls button:nth-child(3):not(#flag) {
+  grid-column: 1/-1;
+}
+#flag {
+  width: 38px;
+  font-size: 20px;
+  justify-self: end;
+}
+#controls:has(#flag:only-child) {
+  grid-template-columns: 40px;
+  align-content: center;
+  grid-auto-rows: 36px;
+}
+#controls:has(#flag:nth-child(3)) {
+  grid-template-columns: 64px 40px;
+}
+#controls:has(#flag:nth-child(3)) #flag {
+  grid-column: 2;
+  grid-row: 1/3;
+  height: 38px;
+  align-self: center;
+}
+#groupBar {
+  grid-area: groups;
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow: auto;
+  touch-action: pan-x;
+  scrollbar-width: thin;
+  align-items: center;
+}
+#groupBar button {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  justify-content: center;
+  flex: 0 0 54px;
+  padding: 1px;
+  min-height: 0;
+  height: 34px;
+  font-size: 11px;
+}
+#groupBar span {
+  color: #c9f49c;
+}
+#groupBar canvas {
+  width: 32px;
+  height: 26px;
+  object-fit: contain;
+}
+#actions button.active {
+  background: #465823;
+  border-color: #d7f466;
+}
+#pause {
+  font: bold 17px Arial;
+}
+#selection progress {
+  display: block;
+  height: 8px;
+}
+#selection div {
+  min-width: 0;
+}
+#selection .mods {
+  display: block;
+  font-size: 12px;
+  color: #ffdb70;
+  white-space: nowrap;
+  overflow: auto;
 }
 @media (max-width: 900px) {
-  article canvas {
-    display: none;
+  #status {
+    font-size: 10px;
   }
-  footer {
-    grid-template-columns: 17% 19% 1fr;
+  #actions button {
+    font-size: 10px;
   }
-  body {
-    font-size: 12px;
-  }
-  header strong {
-    font-size: 14px;
-  }
-  article small {
-    letter-spacing: 0;
-  }
-}
-@media (orientation: portrait), (max-width: 599px) {
-  :root {
-    --hud: clamp(228px, 32dvh, 290px);
-  }
-  header strong {
-    display: none;
-  }
-  header {
-    justify-content: space-between;
-    gap: 2px;
-    padding: 0 3px;
-  }
-  footer {
-    grid-template-columns: 32% 1fr;
-    grid-template-rows: 36% 1fr;
-    gap: 5px;
-  }
-  article canvas {
-    display: block;
-  }
-  aside {
-    grid-column: 1/-1;
+  #hint {
+    font-size: 11px;
   }
   #panel {
     padding: 10px;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  :root {
+    --hud: 111px;
+  }
+}
+@media (orientation: portrait), (max-width: 699px) {
+  :root {
+    --hud: clamp(182px, 25.5dvh, 231px);
+  }
+  footer {
+    grid-template-areas: "status status status" "map card groups" "actions actions actions";
+    grid-template-columns: 21% 42% minmax(0, 1fr);
+    grid-template-rows: 32px 34% minmax(0, 1fr);
+  }
+  #status {
+    font-size: clamp(10px, 3vw, 14px);
+  }
+  #groupBar {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(2, 1fr);
+    grid-auto-columns: minmax(38px, 1fr);
+    gap: 2px;
+    scrollbar-width: none;
+  }
+  #groupBar button {
+    height: 100%;
+    font-size: 10px;
+  }
+  #groupBar canvas {
+    width: 22px;
+    height: 20px;
+  }
+  #controls {
+    grid-template-columns: repeat(2, 43px);
+    font-size: 10px;
+  }
+  #controls:has(#flag:nth-child(3)) {
+    grid-template-columns: 58px 38px;
+  }
+  #selection {
+    font-size: 10px;
+  }
+  #selection small {
+    font-size: 9px;
+  }
+  #actions em {
+    font-size: 9px;
+  }
+  #actions button {
+    font-size: 10px;
   }
   #overlay {
     background-size:
@@ -393,72 +493,26 @@ aside:has(nav:empty) {
       auto 100%,
       auto 150%;
   }
-  #hint {
-    font-size: 11px;
-  }
 }
-#actions button.active {
-  background: #465823;
-  border-color: #d7f466;
-}
-#pause {
-  font: bold 18px Arial;
-}
-@media (max-height: 500px) and (orientation: landscape) {
+@media (max-width: 699px) and (orientation: landscape) {
   :root {
-    --hud: 139px;
+    --hud: 111px;
   }
-
-  article canvas {
-    display: block;
+  footer {
+    grid-template-areas: "status status groups" "map card actions";
+    grid-template-columns: 15% 33% minmax(0, 1fr);
+    grid-template-rows: 32px minmax(0, 1fr);
   }
-  article {
-    font-size: 10px;
-    padding: 2px;
-    gap: 4px;
+  #groupBar {
+    grid-template-rows: 1fr;
   }
-}
-@media (max-width: 370px) {
-  header {
-    font-size: 10px;
+  #status {
+    font-size: 9px;
   }
-  #actions button {
-    font-size: 10px;
-  }
-}
-
-#flag {
-  flex: 0 0 44px;
-  margin-left: auto;
-  font-size: 22px;
-}
-#groupBar {
-  display: flex;
-  gap: 4px;
-  max-width: calc(100% - 12px);
-  right: 6px;
-  bottom: 6px;
-}
-#groupBar button {
-  display: grid;
-  place-items: center;
-  width: clamp(32px, 11vw, 46px);
-  padding: 1px;
-  height: 52px;
-  grid-template-rows: 15px 1fr;
-  background: #101b12ed;
-}
-#groupBar span {
-  color: #c9f49c;
-}
-#groupBar canvas {
-  width: 100%;
-  height: 28px;
-  object-fit: contain;
 }
 #description {
   position: absolute;
-  bottom: 64px;
+  bottom: 6px;
   right: 6px;
   z-index: 1;
   background: #0b160df7;
@@ -490,7 +544,7 @@ aside:has(nav:empty) {
 .jobs canvas {
   display: block;
   width: 15%;
-  height: 27px;
+  height: 21px;
   object-fit: contain;
   opacity: 0.52;
 }
@@ -525,5 +579,42 @@ aside:has(nav:empty) {
     font-size: 10px;
     line-height: 1.15;
     padding: 4px;
+  }
+}
+/* Keep the last two types and ALL within reach on a fully populated console. */
+@media (orientation: portrait) {
+  #groupBar.full {
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  #groupBar.full button {
+    position: relative;
+    min-width: 0;
+    padding: 0;
+  }
+  #groupBar.full span {
+    position: absolute;
+    left: 0;
+    top: 0;
+    background: #101b12;
+    color: #ebffbc;
+    line-height: 10px;
+  }
+  #groupBar.full canvas {
+    align-self: end;
+    max-width: 100%;
+  }
+  #groupBar.full button:last-child {
+    padding-top: 8px;
+  }
+}
+@media (orientation: landscape) and (max-width: 900px) {
+  #groupBar button {
+    flex: 1 0 37px;
+    max-width: 58px;
+    padding: 0;
+    gap: 0;
+  }
+  #groupBar canvas {
+    max-width: 58%;
   }
 }
