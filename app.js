@@ -1,4 +1,10 @@
-import { upgrades, escortCap } from "./clash.js";
+import { PanGesture, ResourceChanges } from "./controls.js";
+import {
+  upgrades,
+  escortCap,
+  channelSeconds,
+  fabricationCap,
+} from "./clash.js";
 import {
   OrderPreview,
   progress as fraction,
@@ -37,7 +43,33 @@ let g,
   notice,
   keys = {},
   last = 0;
-const preview = new OrderPreview();
+const preview = new OrderPreview(),
+  pan = new PanGesture();
+let changes;
+function device(event) {
+  return (
+    event.pointerType ||
+    (event.sourceCapabilities?.firesTouchEvents ||
+    (navigator.maxTouchPoints && !matchMedia("(hover:hover)").matches)
+      ? "touch"
+      : "mouse")
+  );
+}
+function hover(el, t, u) {
+  el.onpointerenter = (e) => {
+    if (device(e) === "mouse") {
+      preview.hovered = t;
+      describe(u);
+    }
+  };
+  el.onpointerleave = () => {
+    if (preview.hovered === t) {
+      preview.hovered = null;
+      describe(u);
+    }
+  };
+}
+
 let showingSite = false,
   choosing = false;
 const clock = (t) =>
@@ -59,6 +91,8 @@ function screen(title, info, options) {
   $("status").inert = true;
   $("battle").inert = true;
   drag = null;
+  pan.reset();
+  preview.hovered = null;
   keys = {};
   $("overlay").hidden = false;
   $("overlay").className = g ? "paused" : "";
@@ -110,11 +144,11 @@ function modes() {
     ["Skirmish · 10–15 min", () => start("Skirmish")],
     ["Blitz · 5 min", () => start("Blitz")],
     [
-      "Hero Clash · 8–12 min",
+      "Hero Clash · 5–7 min",
       () =>
         screen(
           "Hero Clash",
-          "Lead Commander Vale. Tap ground to move or an enemy to attack. Stand on gold ruins for 5 seconds to dig. Hold the red Pylon for 10 seconds or defeat its commander. Return to your Pylon to heal. Escort groups take one order, then follow again.",
+          "Lead Commander Vale. Tap ground to move or an enemy to attack. Pan with two fingers. Hunt wandering packs for resources and XP. Scout for gold ruins and stand on one for 5 seconds to dig. Hold the red Pylon for 7 seconds or defeat its commander. Return to your Pylon to heal. Escort groups take one order, then follow again.",
           [
             ["Deploy Hero", () => start("Hero Clash")],
             ["Back", modes],
@@ -155,11 +189,11 @@ function settings() {
   screen(
     "Controls",
     g?.clash
-      ? "Tap to move Vale or attack an enemy. Select an escort type for one group order. Tap Hero to recenter. Calls cost Ore. Gold caches take 5 seconds and the red Pylon takes 10. Return to the teal ring to heal."
+      ? "Tap to move Vale or attack an enemy. Select an escort type for one group order. Tap Hero to recenter. Pan with two fingers. Calls fabricate using Pylon Ore. Gold caches take 5 seconds and the red Pylon takes 7. Return to the teal ring to heal."
       : (squad
-          ? "Tap a soldier for its squad or a truck to select it individually. Tap ground to move or an enemy to attack. Drag to pan."
-          : "Drag a selection box or click a unit. Right-click to move or attack. On touch, tap a destination. Middle-drag or WASD to pan. Ctrl + 1–3 saves groups, 1–3 recalls.") +
-          "<br><br>Tap the map to jump. Select harvesters and order them to blue ore or purple plasma. Build near your structures. Tap an item to inspect and again to order. Select HQ to build, Barracks or Factory to train and Tech Lab to research. Flag sets a rally point.<br><br>B select HQ and build · Q select army · H home · Esc pause / cancel",
+          ? "Tap a soldier for its squad or a truck to select it individually. Tap ground to move or an enemy to attack. Pan with two fingers."
+          : "Drag a selection box or click a unit. Right-click to move or attack. On touch, tap a destination. Two-finger scroll or WASD to pan. Ctrl + 1–3 saves groups, 1–3 recalls.") +
+          "<br><br>Tap the map to jump. Select harvesters and order them to blue ore or purple plasma. Build near your structures. Hover to inspect and click to order. On touch, tap twice. Select HQ to build, Barracks or Factory to train and Tech Lab to research. Flag sets a rally point.<br><br>B select HQ and build · Q select army · H home · Esc pause / cancel",
     [
       [
         squad ? "Squad → Switch to Classic" : "Classic → Switch to Squad",
@@ -234,6 +268,8 @@ function start(mode, m) {
   resize();
   center({ x: 240, y: g.h / 2 });
   context = null;
+  changes = { ore: new ResourceChanges(), gas: new ResourceChanges() };
+  document.querySelectorAll(".delta").forEach((el) => el.remove());
   hud();
   resume();
   toast(
@@ -311,13 +347,13 @@ function clashCommands(u, offset) {
     return;
   }
   const pages = Math.ceil(c.roster.length / 3);
-  button("controls", "Calls " + (offset + 1) + "/" + pages + " ›", () => {
+  chevron(1, () => {
     commands(u, "main", (offset + 1) % pages);
     hud();
   });
   for (const t of c.roster.slice(3 * offset, 3 * offset + 3)) {
     const el = button("actions", "", () => {
-      if (c.call(t)) toast(t + " deployed");
+      if (c.call(t)) toast(t + " queued");
       hud();
     });
     el.dataset.call = t;
@@ -374,9 +410,14 @@ function heroCard(panel, b) {
       "</span></div>",
   );
 }
+function chevron(direction, fn) {
+  const b = button("controls", direction > 0 ? "›" : "‹", fn);
+  b.className = "chevron";
+  b.setAttribute("aria-label", direction > 0 ? "Next" : "Previous");
+}
 function commands(u, menu = "main", offset = 0) {
   context = u;
-  preview.type = null;
+  preview.hovered = preview.type = null;
   showingSite = !!u?.site;
   $("description").hidden = true;
   placing = rally = null;
@@ -457,35 +498,46 @@ function commands(u, menu = "main", offset = 0) {
   const limit = type === "Factory" || type === "Tech Lab" ? 4 : 3;
   if (options.length > limit) {
     const pages = Math.ceil(options.length / limit);
-    control("‹ Prev", () => {
+    chevron(-1, () => {
       commands(u, menu, (page + pages - 1) % pages);
       hud();
     });
-    control(page + 1 + "/" + pages + " Next ›", () => {
+    chevron(1, () => {
       commands(u, menu, (page + 1) % pages);
       hud();
     });
   }
   for (const t of options.slice(page * limit, (page + 1) * limit)) {
     const [ore, gas, , , speed] = specs[t];
-    const el = button("actions", "", () => {
+    const el = button("actions", "", (e) => {
       if (preview.type !== t) placing = rally = null;
-      preview.select(t, () => {
-        const reason = g.check(t, 0, null, u);
-        if (reason) return toast(reason);
-        if (menu === "build") {
-          placing = placing === t ? null : t;
-          preview.type = null;
-        } else {
-          const error = g.buy(t, 0, null, u);
-          if (!speed || (!error && g.check(t, 0, null, u))) preview.type = null;
-          toast(error || t + (speed ? " queued" : " researched"));
-        }
-      });
+      preview.select(
+        t,
+        () => {
+          const reason = g.check(t, 0, null, u);
+          if (reason) return toast(reason);
+          if (menu === "build") {
+            placing = placing === t ? null : t;
+            preview.type = null;
+          } else {
+            const error = g.buy(t, 0, null, u);
+            if (!speed || (!error && g.check(t, 0, null, u)))
+              preview.type = null;
+            toast(error || t + (speed ? " queued" : " researched"));
+          }
+        },
+        device(e),
+      );
       hud();
     });
+    hover(el, t, u);
     el.dataset.type = t;
-    icon(el, t);
+    if (!sprites[t] && !specs[t][2]) {
+      const badge = document.createElement("i");
+      badge.className = "techIcon";
+      badge.textContent = t.startsWith("Armor") ? "⬟" : "✦";
+      el.append(badge);
+    } else icon(el, t);
     el.insertAdjacentHTML("beforeend", "<b>" + t + "</b>");
     cost(el, ore, gas, speed);
   }
@@ -493,13 +545,13 @@ function commands(u, menu = "main", offset = 0) {
 function cost(el, ore, gas, speed) {
   el.insertAdjacentHTML(
     "beforeend",
-    "<span>◆ ORE " +
+    '<div class="price"><span>◆' +
       ore +
-      "</span><span>⬢ PLASMA " +
+      "</span> <span>⬢" +
       gas +
       "</span>" +
-      (speed ? "<span>▣ SUPPLY 1</span>" : "") +
-      "<em></em>",
+      (speed ? " <span>▣1</span>" : "") +
+      "</div><em></em>",
   );
 }
 function updateCommands() {
@@ -550,7 +602,7 @@ function updateCommands() {
 }
 function describe(u) {
   const panel = $("description"),
-    t = preview.type;
+    t = preview.shown;
   panel.hidden = !t;
   if (!t) return;
   const [ore, gas, hp, , speed, range, damage] = specs[t];
@@ -582,7 +634,8 @@ function describe(u) {
       : "") +
     "<div>" +
     (reason ||
-      "Tap again to " + (!hp ? "research" : speed ? "train" : "place")) +
+      (preview.hovered ? "Click to " : "Tap again to ") +
+        (!hp ? "research" : speed ? "train" : "place")) +
     "</div>";
 }
 function flag(p) {
@@ -595,15 +648,35 @@ function objective() {
   if (g.clash) {
     const [b, e] = g.sides;
     if (e.channel > 0)
-      return "Defend your Pylon · " + Math.floor(e.channel * 10) + "%";
+      return (
+        "Defend your Pylon · " +
+        Math.floor((e.channel * 100) / channelSeconds) +
+        "%"
+      );
     if (b.channel > 0)
-      return "Hold enemy Pylon · " + Math.floor(b.channel * 10) + "%";
+      return (
+        "Hold enemy Pylon · " +
+        Math.floor((b.channel * 100) / channelSeconds) +
+        "%"
+      );
     const dig = g.clash.sites.find(
       (s) => s.owner === null && s.progress[0] > 0,
     );
     if (dig) return "Digging · " + Math.floor(dig.progress[0] * 20) + "%";
+    const job = b.home.queue[0];
+    if (job)
+      return (
+        "Fabricating " +
+        job.type +
+        " · " +
+        Math.floor(fraction(job) * 100) +
+        "% · " +
+        b.home.queue.length +
+        "/" +
+        fabricationCap
+      );
     return (
-      "Hold red Pylon 10s · Escort in " + Math.ceil(Math.max(0, b.next)) + "s"
+      "Hold red Pylon 7s · Escort in " + Math.ceil(Math.max(0, b.next)) + "s"
     );
   }
 
@@ -637,18 +710,39 @@ function statusText(id, value) {
   const el = $(id);
   if (el.textContent !== value) el.textContent = value;
 }
+function resource(id, value, label) {
+  const el = $(id),
+    log = changes[id],
+    item = log.sample(value, performance.now());
+  const text = label + Math.floor(value);
+  if (!el.firstChild) el.append(document.createTextNode(text));
+  else if (el.firstChild.data !== text) el.firstChild.data = text;
+  if (!item) return;
+  if (!item.node) {
+    const node = document.createElement("i");
+    node.className = "delta";
+    item.node = node;
+    node.onanimationend = () => node.remove();
+    el.append(node);
+  }
+  const amount = Number(item.amount.toFixed(2));
+  item.node.textContent = amount
+    ? (amount > 0 ? "+" : "−") + Math.abs(amount)
+    : "";
+  item.node.classList.toggle("spent", amount < 0);
+}
 function hud() {
   setupGroups();
   if (g.clash) selected = selected.filter((u) => u.hp > 0);
   if (g.clash && !selected.length) selected = [g.sides[0].home];
   let b = g.sides[0];
-  statusText("ore", "◆ ORE " + Math.floor(b.ore));
-  statusText("gas", "⬢ PLASMA " + Math.floor(b.plasma));
+  resource("ore", b.ore, g.clash ? "◆ BANK " : "◆ ORE ");
+  resource("gas", b.plasma, "⬢ PLASMA ");
   statusText(
     "cap",
     "SUP " +
       (g.clash
-        ? g.clash.escorts(0).length + "/" + escortCap
+        ? g.clash.population(0) + "/" + escortCap
         : g.supply(0).join("/")),
   );
   statusText("clock", clock(g.time / g.rate));
@@ -722,9 +816,11 @@ function radar() {
         ? "#6188ff"
         : u.type === "Plasma"
           ? "#ce75ff"
-          : u.side
-            ? "#ff4545"
-            : "#95eb52";
+          : u.side === 2
+            ? "#ffad43"
+            : u.side
+              ? "#ff4545"
+              : "#95eb52";
     let r = u.speed ? 8 : 16;
     mini.fillRect(u.x - r, u.y - r, r * 2, r * 2);
   }
@@ -735,7 +831,7 @@ function radar() {
     }
   if (g.clash) {
     for (const site of g.clash.sites)
-      if (site.owner === null) {
+      if (site.owner === null && site.scouted) {
         mini.fillStyle = "#ffda52";
         mini.fillRect(site.x - 26, site.y - 26, 52, 52);
       }
@@ -848,42 +944,60 @@ function point(e) {
   };
 }
 field.oncontextmenu = (e) => e.preventDefault();
+function panBy(dx, dy) {
+  cam.x += (dx * field.width) / field.clientWidth;
+  cam.y += (dy * field.height) / field.clientHeight;
+  clamp();
+}
+field.addEventListener(
+  "wheel",
+  (e) => {
+    if (!running) return;
+    e.preventDefault();
+    const scale =
+      e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? field.clientHeight : 1;
+    panBy(e.deltaX * scale, e.deltaY * scale);
+  },
+  { passive: false },
+);
 field.onpointerdown = (e) => {
   field.setPointerCapture(e.pointerId);
+  if (pan.down(e.pointerId, e.clientX, e.clientY)) {
+    drag = null;
+    return;
+  }
   pointer = point(e);
   drag = {
     ...pointer,
-    cam: { ...cam },
-    pan: !!g.clash || squad || e.button === 1,
     button: e.button,
+    box: !squad && !g.clash && e.button === 0,
   };
 };
 field.onpointermove = (e) => {
+  const delta = pan.move(e.pointerId, e.clientX, e.clientY);
+  if (delta) panBy(delta.x, delta.y);
   pointer = point(e);
-  if (drag?.pan) {
-    cam.x += drag.x - pointer.x;
-    cam.y += drag.y - pointer.y;
-    clamp();
-  }
 };
-field.onpointercancel = () => (drag = null);
+field.onpointercancel = (e) => {
+  pan.up(e.pointerId);
+  drag = null;
+};
 field.onpointerup = (e) => {
-  if (!drag) return;
-  let d = drag,
+  if (!pan.up(e.pointerId) || !drag) return;
+  const d = drag,
     p = point(e);
   drag = null;
-  if (d.pan && dist(cam, d.cam) > 5) return;
   if (g.clash) {
     const b = g.sides[0],
-      enemy = g
-        .own(1)
+      enemy = g.units
+        .filter((v) => v.side !== 0)
         .filter(
           (v) =>
             dist(v, p) < Math.max(22, v.r * 1.5) ||
             (v.type === "Hero" &&
               Math.abs(v.x - p.x) < 26 &&
               v.y - p.y > 0 &&
-              v.y - p.y < 65),
+              v.y - p.y < 84),
         )
         .sort((a, b) => dist(a, p) - dist(b, p))[0];
     if (dist(b.home, p) < 23 && !enemy) {
@@ -908,7 +1022,7 @@ field.onpointerup = (e) => {
     placing = null;
     return;
   }
-  if (!d.pan && d.button === 0 && dist(p, d) > 6) {
+  if (d.box && dist(p, d) > 6) {
     selected = g
       .own(0)
       .filter(
@@ -1005,15 +1119,7 @@ function loop(now) {
   }
   if (g.result) return finish();
   if (g.clash?.pending.length && !choosing) showChoice();
-  draw(
-    ctx,
-    g,
-    cam,
-    selected,
-    placing,
-    pointer,
-    drag && !drag.pan && drag.button === 0 ? drag : null,
-  );
+  draw(ctx, g, cam, selected, placing, pointer, drag?.box ? drag : null);
   if (now > refresh) {
     hud();
     radar();

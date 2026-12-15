@@ -8,7 +8,7 @@ import { upgrades } from "./clash.js";
 function advance(g, n) {
   for (let j = 0; j < Math.round(n * 10); j++) g.tick(0.1);
 }
-const clash = () => new Game("Hero Clash");
+const clash = () => new Game("Hero Clash", 1, false, 17);
 test("console DOM includes clock, resources, pause and battlefield controls without a header", () => {
   // Parse the static shell as a DOM without a browser or downloaded packages.
   const html = readFileSync(new URL("index.html", import.meta.url), "utf8");
@@ -84,7 +84,7 @@ test("only Hero Clash replaces both HQs and supplies neutral caches", () => {
     if (hero) assert.ok(g.clash.sites.every((s) => g.grid.open(s)));
   }
 });
-test("channel survives damage, decays outside, and wins only after 10 seconds", () => {
+test("channel survives damage, decays outside, and wins only after 7 seconds", () => {
   const g = clash(),
     [a, b] = g.sides;
   const enter = () => Object.assign(a.home, { x: b.anchor.x, y: b.anchor.y });
@@ -97,7 +97,7 @@ test("channel survives damage, decays outside, and wins only after 10 seconds", 
   advance(g, 1);
   assert.ok(Math.abs(a.channel - 4) < 0.01);
   enter();
-  advance(g, 5.9);
+  advance(g, 2.9);
   assert.ok(!g.result);
   advance(g, 0.1);
   assert.equal(g.result, "Victory");
@@ -105,7 +105,7 @@ test("channel survives damage, decays outside, and wins only after 10 seconds", 
 test("hero death overrides capture and enemy channel is symmetric", () => {
   const g = clash(),
     [a, b] = g.sides;
-  a.channel = 9.99;
+  a.channel = 6.99;
   a.home.hp = 0;
   g.tick(0.1);
   assert.equal(g.result, "Defeat");
@@ -113,7 +113,7 @@ test("hero death overrides capture and enemy channel is symmetric", () => {
   const game = clash(),
     anchor = game.sides[0].anchor;
   Object.assign(game.sides[1].home, { x: anchor.x, y: anchor.y });
-  advance(game, 10);
+  advance(game, 7);
   assert.equal(game.result, "Defeat");
 });
 test("free escorts rotate, obey shared orders, then resume formation", () => {
@@ -122,10 +122,10 @@ test("free escorts rotate, obey shared orders, then resume formation", () => {
     a = g.sides[0];
   assert.ok(!c.roster.includes("Siege Coil"));
   assert.ok(new Game("Hero Clash", 3).clash.roster.includes("Siege Coil"));
-  advance(g, 32.1);
+  advance(g, 21.1);
   assert.equal(c.escorts(0).length, 4);
   const free = c.escorts(0).at(-1);
-  advance(g, 32.1);
+  advance(g, 21.1);
   assert.notEqual(c.escorts(0).at(-1).type, free.type);
   const squad = c.escorts(0).filter((v) => v.type === "Trooper");
   c.command(squad, { x: 420, y: 512 });
@@ -135,7 +135,7 @@ test("free escorts rotate, obey shared orders, then resume formation", () => {
   advance(g, 45);
   assert.ok(squad.every((v) => dist(v, a.home) < 110 && !v.move));
 });
-test("harvesters deliver to the mobile Hero and calls spend only Ore", () => {
+test("harvesters deliver to the Pylon and calls spend only Ore", () => {
   const g = clash(),
     a = g.sides[0];
   a.plasma = 0;
@@ -170,11 +170,15 @@ test("a dig needs continuous presence and grants a single permanent claim", () =
   const g = clash(),
     s = g.clash.sites[0],
     h = g.sides[0].home;
+  g.units = g.units.filter((v) => v.side !== 2);
+  g.clash.packs = [];
   h.x = s.x;
   h.y = s.y;
   advance(g, 3);
   h.x -= 100;
   g.tick(0.1);
+  g.units = g.units.filter((v) => v.side !== 2);
+  g.clash.packs = [];
   h.x = s.x;
   advance(g, 4);
   assert.equal(s.owner, null);
@@ -190,6 +194,12 @@ test("a dig needs continuous presence and grants a single permanent claim", () =
 test("AI contests a cache, retreats when wounded and heals by its anchor", () => {
   const g = clash(),
     b = g.sides[1];
+  g.clash.ai();
+  assert.equal(b.home.move.side, 2);
+  Object.assign(g.sides[0].home, {
+    x: g.clash.sites[2].x,
+    y: g.clash.sites[2].y,
+  });
   g.clash.ai();
   assert.ok(g.clash.sites.includes(b.home.move));
   b.home.hp = 500;

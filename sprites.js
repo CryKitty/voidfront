@@ -10,7 +10,8 @@ export function makeSprites(sprites) {
     "Supply Depot": [88, 68],
     Turret: [84, 62],
     "Tech Lab": [100, 84],
-    Hero: [54, 67],
+    Hero: [88, 92],
+    Skitter: [46, 32],
     "Core Pylon": [76, 90],
     Cache: [60, 46],
   };
@@ -20,9 +21,11 @@ export function makeSprites(sprites) {
         length:
           name === "Turret"
             ? 32
-            : ["Hero", "Core Pylon", "Cache"].includes(name)
-              ? 1
-              : 9,
+            : name === "Hero"
+              ? 12
+              : ["Skitter", "Core Pylon", "Cache"].includes(name)
+                ? 1
+                : 9,
       },
       (_, frame) => {
         const el = document.createElement("canvas");
@@ -215,30 +218,143 @@ export function makeSprites(sprites) {
             block(35, 9, 10, 22);
             poly(gold, 28, 8, 35, 17, 28, 26, 21, 17);
             break;
-          case "Hero":
-            // Commander Vale: swept hair, high collar, split mantle and powered boots.
-            poly("#152733", 14, 21, 34, 21, 40, 53, 1, 56, 10, 34);
-            poly("#348481", 15, 22, 24, 26, 10, 50, 3, 52);
-            for (const x of [15, 29]) {
-              box(x, 41, 9, 21, dark);
-              box(x + 1, 44, 6, 9, steel);
-              box(x - 1, 58, 13, 6, olive);
+          case "Skitter":
+            for (const dir of [-1, 1]) {
+              for (let k = 0; k < 3; k++) {
+                const x = 23 + dir * (9 + k * 4);
+                poly(
+                  "#c86b38",
+                  23,
+                  13,
+                  x,
+                  6 + k * 5,
+                  x + dir * 3,
+                  26 + k * 2,
+                  x - dir * 2,
+                  14 + k * 4,
+                );
+              }
             }
-            poly(steel, 12, 22, 39, 22, 34, 43, 16, 43);
-            box(16, 37, 20, 6, dark);
-            box(23, 38, 6, 4, gold);
-            poly("#913829", 26, 6, 11, 4, 3, 28, 14, 20, 16, 12);
-            oval(26, 12, 11, 12, "#431f26");
-            oval(29, 14, 8, 9, "#dba57f");
-            poly("#7e3428", 15, 12, 22, 1, 34, 3, 39, 9, 27, 8, 18, 19);
-            box(28, 12, 10, 3, dark);
-            box(32, 12, 6, 2, glow);
-            box(16, 22, 22, 5, "#5bc3b4");
-            block(10, 26, 12, 10, olive);
-            box(25, 30, 27, 6, dark);
-            box(29, 30, 18, 2, rim);
-            box(22, 32, 9, 6, olive);
-            box(43, 32, 8, 2, glow);
+            oval(23, 15, 13, 10, "#492e3b");
+            poly("#ba5f46", 9, 14, 21, 2, 35, 11, 26, 16, 18, 19);
+            box(24, 11, 9, 3, "#ffda65");
+            box(30, 17, 7, 3, gold);
+            break;
+          case "Hero": {
+            // Paired six-frame sheets: idle, four steps, recoil.
+            const enemy = frame >= 6,
+              phase = frame % 6,
+              step = [0, 4, 0, -4, 0, 0][phase];
+            const trim = enemy ? "#fc5449" : "#48ded0",
+              light = enemy ? "#ffce82" : "#caffdf",
+              cloth = enemy ? "#632432" : "#174c55";
+            const shadow = "#11141e",
+              plate = "#495361",
+              edge = "#899499",
+              hair = "#482529",
+              skin = "#cb8560";
+            const pull = phase === 5 ? 6 : 0;
+            c.translate(0, step ? -2 : 0);
+            // Windblown split command coat
+            poly(
+              shadow,
+              33,
+              26,
+              54,
+              27,
+              59,
+              76,
+              44,
+              72,
+              34,
+              83,
+              20,
+              76,
+              1,
+              82,
+              14,
+              55,
+            );
+            poly(cloth, 31, 30, 45, 31, 27 + step, 72, 4, 78, 18, 55);
+            poly(trim, 31, 30, 15, 62, 6, 76, 11, 61, 22, 43);
+            poly("#273641", 35, 31, 40, 49, 23, 74, 14, 72);
+            poly(trim, 5, 77, 26 + step, 69, 25 + step, 73, 3, 81);
+            for (const sign of [-1, 1]) {
+              const x = 39 + sign * (8 + step);
+              poly(
+                shadow,
+                36 + sign * 4,
+                48,
+                46 + sign * 5,
+                51,
+                x + 7,
+                85,
+                x - 6,
+                85,
+              );
+              box(x - 5, 65, 11, 14, plate);
+              box(x - 5, 63, 11, 4, edge);
+              box(x - 6, 80, 16, 7, shadow);
+              box(x - 4, 81, 11, 2, rim);
+            }
+            // Fitted breastplate, mantle, belt and rank bars
+            poly(shadow, 25, 26, 49, 24, 58, 37, 50, 54, 28, 54);
+            poly(plate, 29, 27, 48, 28, 54, 36, 45, 48, 34, 43);
+            poly(edge, 37, 34, 51, 30, 54, 36, 42, 38);
+            box(29, 47, 21, 6, dark);
+            box(38, 47, 7, 5, gold);
+            poly(cloth, 26, 50, 38, 53, 30, 76, 16 + step, 72);
+            poly(trim, 36, 52, 38, 53, 32, 76, 28, 76);
+            poly(cloth, 46, 52, 51, 50, 63, 74, 53, 72);
+            poly(trim, 46, 52, 48, 52, 56, 72, 53, 72);
+            // Profile, tied hair, swept officer cap and illuminated monocle
+            poly(hair, 35, 10, 21, 9, 7, 35, 23, 27, 30, 15);
+            poly("#994c38", 27, 11, 14, 19, 8, 32, 22, 18);
+            oval(40, 16, 11, 12, hair);
+            poly(skin, 38, 11, 50, 11, 54, 20, 51, 21, 49, 27, 39, 24, 35, 18);
+            poly("#ffc498", 45, 17, 50, 16, 53, 20, 49, 20, 48, 24, 45, 23);
+            poly(shadow, 28, 13, 27, 5, 45, 2, 53, 8, 61, 13, 41, 12);
+            poly(plate, 29, 6, 44, 3, 50, 7, 36, 10);
+            box(31, 10, 21, 2, trim);
+            box(43, 5, 4, 4, gold);
+            box(40, 14, 12, 4, shadow);
+            box(45, 15, 7, 2, light);
+            box(33, 14, 5, 8, edge);
+            poly(trim, 21, 20, 40, 26, 54, 24, 49, 31, 30, 30);
+            poly(plate, 21, 30, 34, 25, 42, 36, 30, 42, 20, 38);
+            box(22, 31, 14, 3, trim);
+            box(25, 36, 8, 2, gold);
+            // Long forked plasma caster
+            c.translate(-pull, phase === 5 ? -3 : 0);
+            poly(
+              shadow,
+              30,
+              39,
+              49,
+              34,
+              80,
+              34,
+              85,
+              42,
+              56,
+              44,
+              47,
+              50,
+              40,
+              45,
+            );
+            box(49, 35, 32, 3, edge);
+            box(61, 39, 23, 2, trim);
+            box(74, 32, 12, 4, dark);
+            box(75, 42, 11, 3, dark);
+            box(53, 30, 11, 5, plate);
+            box(61, 30, 4, 3, light);
+            box(33, 40, 13, 6, rim);
+            box(44, 39, 6, 7, shadow);
+            box(55, 42, 6, 5, steel);
+            if (pull) oval(85, 39, 3, 6, light);
+            break;
+          }
         }
         // Static grain is seeded identically across frames.
         let seed = 17;
@@ -262,6 +378,15 @@ export function makeSprites(sprites) {
 export function activeSprite(u, time, base) {
   const sheet = frames[u.type];
   if (!sheet || sheet.length === 1 || u.site) return base;
+  if (u.type === "Hero") {
+    const phase =
+      time - u.lastShot < 0.18
+        ? 5
+        : u.destinationPoint
+          ? 1 + (Math.floor(time * 7) % 4)
+          : 0;
+    return sheet[u.side * 6 + phase];
+  }
   if (u.type === "Turret") {
     const v = u.tracking;
     if (v)

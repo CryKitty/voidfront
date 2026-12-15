@@ -1,7 +1,9 @@
+import { randomSource, digSites, Brood } from "./wilderness.js";
 import { dist, specs, unitTypes } from "./roster.js";
 
 export const clashSpecs = {
-  Hero: [0, 0, 4200, null, 4.15, 114, 32, 1.3],
+  Skitter: [0, 0, 65, null, 17, 36, 7, 1.4],
+  Hero: [0, 0, 4200, null, 6.2, 114, 32, 1.3],
   "Core Pylon": [0, 0, 2100, null, 0, 130, 9, 2],
 };
 export const upgrades = [
@@ -20,28 +22,27 @@ const pylon = "Core Pylon";
 export const escortCap = 24;
 const nearest = (u, list) =>
   list.reduce((a, b) => (!a || dist(u, b) < dist(u, a) ? b : a), null);
+export const channelSeconds = 7,
+  trickle = 21,
+  fabricationCap = 3;
+export const fabricationSeconds = (t) =>
+  0.55 * Math.sqrt(specs[t][0] + specs[t][1]);
 export class Clash {
-  constructor(g) {
+  constructor(g, seed) {
+    this.seed = seed;
+    this.random = randomSource(seed);
     this.g = g;
     this.pending = [];
     this.roster = unitTypes.filter((t) => !(specs[t][8] > g.rank));
-    this.sites = [
-      [0, -168],
-      [0, 168],
-      [-160, 0],
-    ].map(([x, y]) => ({
-      x: g.w / 2 + x,
-      y: g.h / 2 + y,
-      progress: [0, 0],
-      owner: null,
-    }));
     g.sides = [0, 1].map((i) => {
       const x = i ? g.w - 156 : 156,
         y = g.h / 2,
         dir = i ? -1 : 1;
       const anchor = g.add(i, pylon, x, y);
       const home = g.add(i, "Hero", x + dir * 62, y);
-      home.r = 23;
+      home.r = 27;
+      anchor.ore = 100;
+      anchor.plasma = 0;
       g.fields.push(
         { type: "Ore", x: x + dir * 78, y: y + 102 },
         { type: "Ore", x: g.w / 2 - dir * 244, y: y - 125 },
@@ -49,20 +50,39 @@ export class Clash {
       return {
         home,
         anchor,
-        ore: 100,
-        plasma: 0,
+        get ore() {
+          return anchor.ore;
+        },
+        set ore(n) {
+          anchor.ore = n;
+        },
+        get plasma() {
+          return anchor.plasma;
+        },
+        set plasma(n) {
+          anchor.plasma = n;
+        },
         level: 1,
         xp: 0,
-        needed: 3,
+        needed: 2,
         mods: upgrades.map(() => 0),
         channel: 0,
-        next: 32,
+        next: trickle,
         index: 0,
         serial: 0,
       };
     });
     for (const i of [0, 1])
       for (const t of ["Harvester", "Trooper", "Lancer"]) this.spawn(i, t);
+    this.sites = digSites(g, this.random);
+    this.packs = [
+      [460, g.h / 2],
+      [g.w - 460, g.h / 2],
+      [g.w / 2 - 270, 290],
+      [g.w / 2 + 270, g.h - 290],
+      [g.w / 2, 335],
+      [g.w / 2, 690],
+    ].map(([x, y]) => new Brood(g, x, y, this.random));
     this.think = 0;
   }
   escorts(i) {
@@ -70,38 +90,49 @@ export class Clash {
       .own(i)
       .filter((u) => u.speed && u.type !== "Hero" && u.hp > 0);
   }
-  spawn(i, t) {
+  spawn(i, t, fabricated = false) {
     const g = this.g,
       b = g.sides[i],
       a = 2.4 * b.serial++,
       r = 47 + 12 * (b.serial % 3);
     const offset = { x: r * Math.cos(a), y: r * Math.sin(a) };
-    const p = g.grid.nearest({
-      x: b.home.x + offset.x,
-      y: b.home.y + offset.y,
-    });
+    const origin = t === "Harvester" ? b.anchor : b.home;
+    const p = fabricated
+      ? b.home
+      : g.grid.nearest({
+          x: origin.x + offset.x,
+          y: origin.y + offset.y,
+        });
     const v = g.add(i, t, p.x, p.y);
     v.offset = offset;
-    v.speed *= 0.65;
+    v.speed *= 0.8;
     return v;
+  }
+  population(i) {
+    return this.escorts(i).length + this.g.sides[i].home.queue.length;
   }
   available(t, i = 0) {
     return (
       this.roster.includes(t) &&
-      this.g.sides[i].ore >= specs[t][0] &&
-      this.escorts(i).length < escortCap
+      this.g.sides[i].home.queue.length < fabricationCap &&
+      this.g.sides[i].anchor.ore >= specs[t][0] &&
+      this.population(i) < escortCap
     );
   }
   call(t, i = 0) {
     if (!this.available(t, i)) return false;
-    this.g.sides[i].ore -= specs[t][0];
-    return this.spawn(i, t);
+    const b = this.g.sides[i];
+    b.anchor.ore -= specs[t][0];
+    const total = fabricationSeconds(t),
+      job = { type: t, total, left: total };
+    b.home.queue.push(job);
+    return job;
   }
   reward(i, source) {
     const pool = upgrades.map((_, k) => k),
       choices = [];
     while (choices.length < 3)
-      choices.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+      choices.push(pool.splice(Math.floor(this.random() * pool.length), 1)[0]);
     if (i) this.apply(i, choices[0]);
     else this.pending.push({ source, choices });
   }
@@ -124,24 +155,33 @@ export class Clash {
   }
   impact(shot) {
     const g = this.g,
-      b = g.sides[shot.side],
-      other = g.sides[1 - shot.side];
-    for (const v of g.own(1 - shot.side)) {
+      b = g.sides[shot.side];
+    const splash = b?.mods[9] || 0;
+    for (const v of splash ? g.units : [shot.target]) {
       const direct = v === shot.target;
-      if (v.hp <= 0 || (!direct && (!b.mods[9] || dist(v, shot.target) > 42)))
+      if (
+        v.side === shot.side ||
+        v.hp <= 0 ||
+        (!direct && dist(v, shot.target) > 42)
+      )
         continue;
-      const damage =
-        shot.damage * (direct ? 1 : 0.35 * b.mods[9]) * 0.85 ** other.mods[4];
+      const armor = g.sides[v.side]?.mods[4] || 0;
+      const damage = shot.damage * (direct ? 1 : 0.35 * splash) * 0.85 ** armor;
       // A disabled anchor can be repaired but never replaces the channel objective.
       v.hp = Math.max(0, v.hp - damage);
       g.float(v, "−" + Math.round(damage), "#ffd9a1");
       g.fx.push({ x: v.x, y: v.y, life: 0.16, kill: !v.hp });
-      if (!v.hp && v.speed) {
+      if (!v.hp && v.speed && b) {
+        if (v.side === 2) {
+          b.anchor.ore += 14;
+          b.anchor.plasma += 5;
+          g.float({ ...v, y: v.y - 15 }, "◆ +14  ⬢ +5", "#9ffae5");
+        }
         b.xp++;
         if (b.xp >= b.needed) {
           b.xp -= b.needed;
           b.level++;
-          b.needed += 2;
+          b.needed += 1;
           this.reward(shot.side, "Level " + b.level);
         }
       }
@@ -150,7 +190,7 @@ export class Clash {
   command(group, p, target) {
     const g = this.g;
     for (const u of group) {
-      u.target = target?.side === 1 && target.speed && u.damage ? target : null;
+      u.target = target?.side && target.speed && u.damage ? target : null;
       u.move = u.target ? null : g.grid.nearest({ x: p.x, y: p.y });
       if (u.offset) u.until = g.time + (dist(u, p) / u.speed) * 1.7 + 8;
     }
@@ -170,10 +210,12 @@ export class Clash {
     const strength = (i) =>
       g.sides[i].home.hp / 400 + this.escorts(i).filter((v) => v.damage).length;
     const push =
-      strength(1) > strength(0) + (hard ? 0 : 2) || g.time > (hard ? 235 : 310);
+      strength(1) > strength(0) + (hard ? 0 : 2) || g.time > (hard ? 100 : 125);
     const contest = cache && dist(cache, player.home) < 180;
+    const prey = nearest(h, g.own(2));
     if (this.retreat) h.move = b.anchor;
-    else if (cache && (contest || !push || !this.dug)) h.move = cache;
+    else if (!push && !contest && prey && dist(h, prey) < 375) h.move = prey;
+    else if (cache && (contest || !push)) h.move = cache;
     else if (push) h.move = player.anchor;
     else h.move = player.home;
     if (b.ore >= 90 && this.escorts(1).length < (hard ? 11 : 7))
@@ -188,7 +230,7 @@ export class Clash {
         dist(h, g.sides[1 - i].anchor) <= 88
           ? b.channel + dt
           : Math.max(0, b.channel - dt * 2);
-      if (b.channel >= 10 - 1e-7) {
+      if (b.channel >= channelSeconds - 1e-7) {
         g.result = i ? "Defeat" : "Victory";
         return;
       }
@@ -197,7 +239,7 @@ export class Clash {
         s.progress[i] = dist(h, s) < 48 ? s.progress[i] + dt : 0;
         if (s.progress[i] >= 5 - 1e-7) {
           s.owner = i;
-          if (i) this.dug = true;
+
           this.reward(i, "Cache excavated");
         }
       }
@@ -219,13 +261,19 @@ export class Clash {
       this.think = g.time + (g.hard ? 1 : 3);
     }
     for (const [i, b] of g.sides.entries()) {
-      if ((b.next -= dt) <= 0 && this.escorts(i).length < escortCap) {
+      if ((b.next -= dt) <= 0 && this.population(i) < escortCap) {
         this.spawn(i, this.roster[b.index++ % this.roster.length]);
-        b.next = 32 / 1.18 ** b.mods[5];
+        b.next = trickle / 1.18 ** b.mods[5];
       }
     }
     const teams = [g.own(0), g.own(1)];
-    for (const u of g.units) {
+    for (const site of this.sites)
+      if (!site.scouted && teams[0].some((u) => u.speed && dist(u, site) < 320))
+        site.scouted = true;
+    const army = teams.flat();
+    for (const pack of this.packs) pack.tick(dt, army);
+    const creatures = g.own(2);
+    for (const u of army) {
       const i = u.side,
         b = g.sides[i],
         h = b.home,
@@ -248,6 +296,7 @@ export class Clash {
           u.target && inRange(u.target)
             ? u.target
             : (nearest(u, teams[1 - i].filter(inRange)) ??
+              nearest(u, creatures.filter(inRange)) ??
               (enemyAnchor.hp > 0 &&
               dist(u, enemyAnchor) < range + enemyAnchor.r
                 ? enemyAnchor
@@ -257,6 +306,7 @@ export class Clash {
           stop = range + goal.r;
         }
         if (target && u.cd <= 0) {
+          u.lastShot = g.time;
           u.cd = u.cool / (1 + 0.2 * mods[1]);
           for (let n = 0; n <= (u.offset ? mods[6] : 0); n++) {
             g.fire(
@@ -271,14 +321,14 @@ export class Clash {
       if (!u.speed) continue;
       if (u.offset && !goal) {
         if (u.type === "Harvester") {
-          const field = nearest(h, g.fields);
-          goal = u.load ? h : field;
+          const field = nearest(b.anchor, g.fields);
+          goal = u.load ? b.anchor : field;
           stop = u.load ? 32 : 16;
           if (dist(u, goal) <= stop + 0.1) {
             if (u.load) {
-              b.ore += 24;
+              b.anchor.ore += 24;
               u.load = null;
-              g.float(h, "◆ +24", "#89ffda");
+              g.float(b.anchor, "◆ +24", "#89ffda");
             } else if ((u.work = (u.work || 0) + dt) >= 6) {
               u.load = "Ore";
               u.work = 0;
@@ -294,6 +344,18 @@ export class Clash {
       g.moveUnit(u, goal, stop, dt, u === h ? [] : allies);
       if (u.offset && u.until && u.move && dist(u, u.move) < 35)
         u.move = u.until = null;
+    }
+    // Complete fabrication after movement so the unit appears at Vale's current position.
+    for (const [i, b] of g.sides.entries()) {
+      const queue = b.home.queue;
+      let remaining = dt;
+      while (queue.length && remaining > 0) {
+        const job = queue[0];
+        job.left -= remaining;
+        if (job.left > 1e-8) break;
+        remaining = -job.left;
+        this.spawn(i, queue.shift().type, true);
+      }
     }
     this.objectives(dt);
   }
