@@ -106,6 +106,15 @@ export function prepare() {
         ["Pilot", "Loaded", "Ore", "Ridge", "Relay"][i - 13]
     ] = c.canvas;
   });
+  const truck = canvas(66, 41);
+  truck.drawImage(sprites.Harvester, 0, 0);
+  truck.fillStyle = "#a78038";
+  truck.fillRect(26, 6, 26, 14);
+  truck.fillRect(47, 1, 16, 5);
+  truck.fillStyle = "#77f8df";
+  truck.fillRect(34, 6, 5, 14);
+  truck.fillRect(30, 11, 13, 4);
+  sprites.Welder = truck.canvas;
 }
 export function terrain(grid) {
   const { w, h } = grid;
@@ -223,11 +232,32 @@ export function draw(c, g, cam, selected, placing, pointer, box) {
     c.ellipse(x - 4, y, w * 0.54, w * 0.17, 0, 0, 7);
     c.fill();
     if (selected.includes(u)) ring(u, r * 1.4, color);
-    if (placing && !u.side && !u.speed) ring(u, 185, "#bdd87766", 1);
+    if (placing && !u.side && !u.speed && !u.site) ring(u, 185, "#bdd87766", 1);
     c.save();
     c.translate(Math.round(x), Math.round(y));
     if (u.side) c.scale(-1, 1);
+    if (u.site) c.globalAlpha = 0.4;
     c.drawImage(img, -w / 2, -h * 0.85, w, h);
+    if (u.site) {
+      c.globalAlpha = 1;
+      const fill = 1 - u.site.left / u.site.total;
+      c.fillStyle = "#bb9247";
+      for (let j = -1; j <= 1; j++)
+        c.fillRect(j * w * 0.42, -h * 0.8, 2, h * 0.9);
+      for (let j = 0; j < 4; j++)
+        c.fillRect(-w * 0.42, -j * h * 0.24, w * 0.84, 2);
+      c.fillStyle = "#fff7ac";
+      c.fillRect(-w * 0.42, -h * 0.8 * ((time * 1.7) % 1), w * 0.84, 2);
+      c.fillStyle = "#0a1007";
+      c.fillRect(-r, 5, 2 * r, 6);
+      c.fillStyle = "#f6ce65";
+      c.fillRect(-r, 6, 2 * r * fill, 4);
+    }
+    if (u.welding) {
+      c.fillStyle = "#89ffe2";
+      c.fillRect(12, -16, 4 + Math.sin(time * 28) * 3, 5);
+    }
+
     if (u.load === "Plasma") {
       c.fillStyle = "#cb79ff";
       c.fillRect(2, -16, 10, 6);
@@ -246,10 +276,23 @@ export function draw(c, g, cam, selected, placing, pointer, box) {
     c.fillRect(-r, -h * 0.85 - 6, (r * 2 * u.hp) / u.max, 2);
     c.restore();
   }
-  for (const u of g.units) {
+  for (const u of selected) {
+    if (u.destinationPoint) {
+      const { x, y } = u.destinationPoint;
+      c.strokeStyle = u.target ? "#fa9a69" : "#a3dfb5";
+      c.setLineDash([3, 4]);
+      c.beginPath();
+      c.moveTo(u.x, u.y);
+      c.lineTo(x, y);
+      c.stroke();
+      c.setLineDash([]);
+      ring({ x, y }, 9, c.strokeStyle);
+      c.fillStyle = c.strokeStyle;
+      c.fillRect(x - 2, y - 2, 4, 4);
+    }
     if (!u.rally || u.side) continue;
     const { x, y } = u.rally;
-    if (selected.includes(u)) {
+    {
       c.setLineDash([4, 5]);
       c.strokeStyle = "#d1ec9e";
       c.beginPath();
@@ -263,24 +306,61 @@ export function draw(c, g, cam, selected, placing, pointer, box) {
     c.fillRect(x + 2, y - 27, 15, 10);
     ring({ x, y }, 8, "#ffef82");
   }
-  for (let f of g.fx) {
-    if (f.to) {
-      c.strokeStyle = "#ffba68";
-      c.beginPath();
-      c.moveTo(f.x, f.y);
-      c.lineTo(f.to.x, f.to.y - 8);
-      c.stroke();
-    } else
-      for (let j = 0; j < 28; j++) {
-        c.fillStyle = j % 2 ? "#ff7926" : "#ffe6a2";
-        c.fillRect(
-          f.x + Math.cos(j) * Math.random() * 32,
-          f.y - Math.random() * 35,
-          5,
-          5,
-        );
-      }
+  for (const shot of g.shots) {
+    const t = shot.age / shot.duration,
+      dx = shot.target.x - shot.x,
+      dy = shot.target.y - shot.target.r * 0.5 - shot.y;
+    const size = shot.heavy ? 4 : 2;
+    const tracer = shot.side
+      ? shot.weapon === "Lancer"
+        ? "#ff75bf"
+        : shot.heavy
+          ? "#ff3621"
+          : "#ff7959"
+      : shot.weapon === "Lancer"
+        ? "#92ccff"
+        : shot.heavy
+          ? "#ff9837"
+          : "#ffdf61";
+    const arc = shot.weapon === "Siege Coil" ? 38 : shot.heavy ? 12 : 4;
+    for (let n = 3; n >= 0; n--) {
+      const a = Math.max(0, t - n * 0.035);
+      c.fillStyle = n === 0 ? "#fff6c0" : tracer;
+      c.globalAlpha = 1 - n * 0.2;
+      c.fillRect(
+        shot.x + dx * a,
+        shot.y + dy * a - 4 * arc * a * (1 - a),
+        size,
+        size,
+      );
+    }
+    c.globalAlpha = 1;
   }
+  for (const f of g.fx) {
+    const spread = f.kill ? 25 : f.flash ? 5 : 8;
+    for (let j = 0; j < (f.kill ? 22 : 7); j++) {
+      c.fillStyle = j % 2 ? "#ff8a35" : "#fff8bd";
+      c.fillRect(
+        f.x + (Math.random() - 0.5) * spread,
+        f.y + (Math.random() - 0.5) * spread,
+        3,
+        3,
+      );
+    }
+  }
+  c.save();
+  c.font = "bold 11px monospace";
+  c.textAlign = "center";
+  c.lineWidth = 3;
+  c.strokeStyle = "#0a090a";
+  for (const f of g.numbers) {
+    const y = f.y - (1 - f.life) * 26;
+    c.globalAlpha = Math.min(1, f.life * 2);
+    c.fillStyle = f.color;
+    c.strokeText(f.text, f.x, y);
+    c.fillText(f.text, f.x, y);
+  }
+  c.restore();
   if (pointer && placing)
     ring(pointer, 32, g.check(placing, 0, pointer) ? "red" : "lime", 1);
   if (box) {

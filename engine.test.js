@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Game, rank } from "./engine.js";
+import {
+  Game,
+  rank,
+  buildSeconds,
+  progress,
+  OrderPreview,
+  unitTypes,
+} from "./engine.js";
 
 test("economy, dependencies, site checks and rank thresholds", () => {
   const g = new Game("Skirmish");
@@ -123,6 +130,13 @@ test("idle combatants on either side acquire, fire again and switch targets with
     assert.equal(v.hp, v.max);
     v.x = 450;
     g.tick(0.05);
+    const shot = g.shots.find((s) => s.target === v);
+    assert.ok(shot);
+    assert.equal(v.hp, v.max);
+    g.tick(shot.duration - 0.001);
+    assert.equal(v.hp, v.max);
+    g.tick(0.002);
+    assert.ok(g.numbers.some((n) => n.text.startsWith("−")));
     assert.ok(v.hp < v.max);
     const hp = v.hp;
     for (let j = 0; j < 22; j++) g.tick(0.1);
@@ -146,7 +160,10 @@ test("affordability, tech, population and selected queue gate commands live", ()
   b.plasma = 0;
   assert.ok(g.check("Factory"));
   assert.equal(g.buy("Trooper", 0, null, a), undefined);
-  assert.equal(g.check("Trooper", 0, null, a), "Barracks busy");
+  assert.equal(g.check("Trooper", 0, null, a), undefined);
+  for (let i = 0; i < 4; i++)
+    assert.equal(g.buy("Trooper", 0, null, a), undefined);
+  assert.equal(g.check("Trooper", 0, null, a), "Queue full");
   assert.equal(g.check("Trooper", 0, null, other), undefined);
   assert.equal(g.check("Trooper", 0, null, b.home), "Invalid producer");
   while (g.supply(0)[0] < 12) g.add(0, "Trooper", 300, 500);
@@ -198,4 +215,130 @@ test("combat and harvesting routes detour around solid central rock", () => {
     assert.ok(detour >= 96);
     assert.ok(u.damage ? Math.abs(u.x - goal.x) < 10 : u.load === "Ore");
   }
+});
+
+test("queue reserves supply, advances only its head, and spawns in FIFO order at the current rally", () => {
+  const g = new Game("Blitz"),
+    b = g.add(0, "Barracks", 320, 340);
+  g.sides[0].ore = 1000;
+  for (const t of ["Lancer", "Trooper", "Lancer", "Trooper", "Trooper"])
+    assert.equal(g.buy(t, 0, null, b), undefined);
+  assert.equal(g.supply(0)[0], 9);
+  assert.equal(g.buy("Trooper", 0, null, b), "Queue full");
+  assert.equal(g.sides[0].ore, 655);
+  const half = b.queue[0].total / (2 * g.rate);
+  g.tick(half);
+  assert.equal(progress(b.queue[0]), 0.5);
+  assert.equal(progress(b.queue[1]), 0);
+  const p = { x: 590, y: 310 };
+  assert.ok(g.setRally(b, p));
+  g.tick(half);
+  const first = g.own(0).at(-1);
+  assert.equal(first.type, "Lancer");
+  assert.deepEqual(first.move, p);
+  assert.equal(g.supply(0)[0], 9);
+  assert.equal(b.queue.length, 4);
+  g.tick(b.queue[0].left / g.rate);
+  assert.equal(g.own(0).at(-1).type, "Trooper");
+  assert.deepEqual(b.rally, p);
+  assert.equal(g.counts().Trooper, 4);
+  assert.equal(g.counts().Lancer, 1);
+  first.hp = 0;
+  assert.equal(g.counts().Lancer, 0);
+  assert.equal(Object.keys(g.counts()).length, 7);
+  assert.equal(unitTypes.length, 7);
+});
+
+test("construction follows real seconds in both modes, sites cannot grant supply or production", () => {
+  assert.ok(buildSeconds(100, 0) >= 8 && buildSeconds(100, 0) <= 10);
+  assert.ok(buildSeconds(1000, 200) >= 30 && buildSeconds(1000, 200) <= 40);
+  for (const mode of ["Skirmish", "Blitz"]) {
+    const g = new Game(mode);
+    g.sides[0].ore = 2000;
+    assert.equal(
+      g.buy("Supply Depot", 0, { x: 180, y: g.h / 2 + 100 }),
+      undefined,
+    );
+    const depot = g.units.at(-1);
+    assert.equal(g.supply(0)[1], 12);
+    assert.equal(g.buy("Barracks", 0, { x: 156, y: g.h / 2 - 100 }), undefined);
+    const barracks = g.units.at(-1);
+    assert.equal(g.check("Factory"), "Requires Barracks");
+    assert.ok(g.buy("Trooper", 0, null, barracks));
+    assert.equal(g.setRally(barracks, { x: 250, y: 300 }), false);
+    g.tick(4.5);
+    assert.equal(progress(depot.site), 0.5);
+    g.tick(4.5);
+    assert.equal(g.supply(0)[1], 20);
+    assert.ok(barracks.site);
+    g.tick(2);
+    assert.equal(g.check("Factory"), undefined);
+    assert.equal(g.buy("Trooper", 0, null, barracks), undefined);
+  }
+});
+
+test("enemy sites use the same construction clock and inactive turrets cannot fire", () => {
+  const g = new Game("Blitz"),
+    h = g.sides[1].home;
+  g.sides[1].ore = 500;
+  assert.equal(g.buy("Turret", 1, { x: h.x - 170, y: h.y }), undefined);
+  const t = g.units.at(-1);
+  const v = g.add(0, "Harvester", t.x - 90, t.y);
+  assert.equal(t.site.total, buildSeconds(130, 35));
+  g.tick(0.1);
+  assert.ok(!g.shots.some((s) => s.target === v));
+  g.tick(t.site.left);
+  assert.ok(g.shots.some((s) => s.target === v));
+});
+
+test("Welder is produced at a Factory, repairs nearest idle or ordered targets, stops at full HP", () => {
+  const g = new Game("Blitz"),
+    factory = g.add(0, "Factory", 350, 410);
+  g.sides[0].ore = 110;
+  assert.equal(g.buy("Welder", 0, null, factory), undefined);
+  assert.equal(g.sides[0].ore, 0);
+  assert.equal(g.sides[0].plasma, 65);
+  assert.equal(g.supply(0)[0], 5);
+  g.tick(factory.queue[0].left / g.rate);
+  const u = g.own(0).at(-1);
+  assert.equal(u.type, "Welder");
+  const near = g.add(0, "Supply Depot", 420, 420),
+    far = g.add(0, "Barracks", 390, 230);
+  for (const b of [near, far, factory]) b.hp -= 80;
+  g.tick(0.1);
+  assert.ok(near.hp > near.max - 80);
+  assert.equal(factory.hp, factory.max - 80);
+  u.repair = far;
+  g.tick(0.1);
+  assert.equal(far.hp, far.max - 80);
+  for (let j = 0; j < 120; j++) g.tick(0.1);
+  assert.equal(far.hp, far.max);
+  assert.equal(u.repair, null);
+});
+
+test("preview and switching items are free, confirming issues one order", () => {
+  const g = new Game("Blitz"),
+    menu = new OrderPreview(),
+    hq = g.sides[0].home;
+  const issue = () => g.buy("Harvester", 0, null, hq);
+  menu.select("Harvester", issue);
+  menu.select("Refinery", issue);
+  menu.select("Harvester", issue);
+  assert.equal(g.sides[0].ore, 100);
+  assert.equal(hq.queue.length, 0);
+  menu.select("Harvester", issue);
+  assert.equal(g.sides[0].ore, 20);
+  assert.equal(hq.queue.length, 1);
+});
+
+test("deposit feedback expires and simultaneous floating numbers are bounded", () => {
+  const g = new Game("Blitz"),
+    truck = g.own(0).find((v) => v.field);
+  truck.load = "Ore";
+  g.tick(0.1);
+  assert.equal(g.numbers[0].text, "◆ +43.2");
+  for (let j = 0; j < 100; j++) g.float(truck, "test", "red");
+  assert.equal(g.numbers.length, 36);
+  g.tick(1.1);
+  assert.equal(g.numbers.length, 0);
 });
