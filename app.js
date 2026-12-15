@@ -19,7 +19,9 @@ let g,
   placing,
   pointer,
   drag,
-  tab,
+  context,
+  rally,
+  page = 0,
   notice,
   keys = {},
   last = 0;
@@ -37,6 +39,8 @@ function button(parent, label, fn, active = false) {
 }
 function screen(title, info, options) {
   running = false;
+  $("all").hidden = true;
+  $("battle").inert = true;
   drag = null;
   keys = {};
   $("overlay").hidden = false;
@@ -122,9 +126,9 @@ function settings() {
   screen(
     "Controls",
     (squad
-      ? "Tap a unit for its squad. Tap ground to move or an enemy to attack. Drag to pan."
+      ? "Tap a soldier for its squad or a truck to select it individually. Tap ground to move or an enemy to attack. Drag to pan."
       : "Drag a selection box or click a unit. Right-click to move or attack. On touch, tap a destination. Middle-drag or WASD to pan. Ctrl + 1–3 saves groups, 1–3 recalls.") +
-      "<br><br>Tap the map to jump. Select harvesters and order them to blue ore or purple plasma. Build near your structures. Prices show ore / plasma.<br><br>B build · T train · U support · Q select army · H home · Esc pause / cancel",
+      "<br><br>Tap the map to jump. Select harvesters and order them to blue ore or purple plasma. Build near your structures. Select HQ to build, Barracks or Factory to train and Tech Lab to research. Flag sets a rally point.<br><br>B select HQ and build · Q select army · H home · Esc pause / cancel",
     [
       [
         squad ? "Squad → Switch to Classic" : "Classic → Switch to Squad",
@@ -154,6 +158,8 @@ function pause() {
 }
 function resume() {
   running = true;
+  $("all").hidden = false;
+  $("battle").inert = false;
   $("overlay").hidden = true;
   last = performance.now();
 }
@@ -187,14 +193,15 @@ function toast(s) {
 function start(mode, m) {
   mission = m;
   g = new Game(mode, rank(xp), hard || m?.hard);
-  g.land = terrain(g.w, g.h);
+  g.land = terrain(g.grid);
   $("battle").hidden = false;
   selected = [g.sides[0].home];
   groups = {};
   placing = pointer = null;
   resize();
   center({ x: 240, y: g.h / 2 });
-  openTab("Build");
+  context = null;
+  hud();
   resume();
   toast(squad ? "Squad · Tap to command" : "Classic · Right-click to command");
 }
@@ -250,57 +257,167 @@ function icon(parent, t) {
   c.getContext("2d").drawImage(img, 0, 0);
   parent.append(c);
 }
-function openTab(name) {
-  tab = name;
-  placing = null;
-  $("tabs").replaceChildren();
+function commands(u, menu = "main", offset = 0) {
+  context = u;
+  placing = rally = null;
+  page = offset;
+  $("controls").replaceChildren();
   $("actions").replaceChildren();
-  for (let n of ["Build", "Train", "Support"])
-    button("tabs", n, () => openTab(n), n === tab);
-  const range =
-    tab === "Build"
-      ? names.slice(0, 7)
-      : tab === "Train"
-        ? names.slice(7, 13)
-        : names.slice(13);
-  for (let t of range) {
-    const b = button("actions", "", () => {
-      let error = g.check(t);
-      if (error) return toast(error);
-      if (tab === "Build") {
-        placing = placing === t ? null : t;
-        return;
-      }
-      g.buy(t);
-      if (tab === "Train") selected = [g.own(0).find((u) => u.job?.t === t)];
-      toast(t + (tab === "Train" ? " in production" : " researched"));
+  const control = (label, fn) => button("controls", label, fn);
+  if (!u || u.speed) {
+    $("actions").textContent =
+      u?.type === "Harvester"
+        ? "Order to blue ore or violet plasma"
+        : u
+          ? "Combat patrol · Auto-attack on"
+          : "Select a building for orders";
+    control("HQ", () => {
+      selected = [g.sides[0].home];
+      center(selected[0]);
+      hud();
     });
-    b.dataset.type = t;
-    icon(b, t);
-    b.insertAdjacentHTML(
-      "beforeend",
-      "<div>" + t + "</div><span>" + specs[t].slice(0, 2).join("/") + "</span>",
-    );
+    return;
+  }
+  const type = u.type;
+  let options = [];
+  if (menu !== "main")
+    control("‹ Back", () => {
+      commands(u);
+      hud();
+    });
+  if (menu === "build") options = names.slice(0, 7);
+  else if (menu === "support") {
+    const repair = button("actions", "Repair HQ +300", () => {
+      if (u.hp < u.max && g.sides[0].ore >= 40) {
+        g.sides[0].ore -= 40;
+        u.hp = Math.min(u.max, u.hp + 300);
+        hud();
+      }
+    });
+    repair.dataset.repair = "true";
+    cost(repair, 40, 0);
+    button("actions", "Select defenders", () => {
+      selected = g
+        .own(0)
+        .filter((v) => v.speed && v.damage && dist(v, u) < 220);
+      center(u);
+      hud();
+    });
+  } else {
+    if (type === "HQ") {
+      control("Build", () => {
+        commands(u, "build");
+        hud();
+      });
+      control("Support", () => {
+        commands(u, "support");
+        hud();
+      });
+    }
+    if (["HQ", "Barracks", "Factory"].includes(type)) {
+      control("⚑ Flag", () => {
+        rally = rally ? null : u;
+        hud();
+      });
+      options = names.slice(7, 13).filter((t) => specs[t][3] === type);
+    } else if (type === "Tech Lab") options = names.slice(13);
+    else $("actions").textContent = descriptions[names.indexOf(type)];
+  }
+  if (options.length > 3) {
+    const pages = Math.ceil(options.length / 3);
+    control("‹ Prev", () => {
+      commands(u, menu, (page + pages - 1) % pages);
+      hud();
+    });
+    control(page + 1 + "/" + pages + " Next ›", () => {
+      commands(u, menu, (page + 1) % pages);
+      hud();
+    });
+  }
+  for (const t of options.slice(page * 3, page * 3 + 3)) {
+    const [ore, gas, , , speed] = specs[t];
+    const el = button("actions", "", () => {
+      if (menu === "build") placing = placing === t ? null : t;
+      else {
+        const error = g.buy(t, 0, null, u);
+        toast(error || t + (speed ? " in production" : " researched"));
+      }
+      hud();
+    });
+    el.dataset.type = t;
+    icon(el, t);
+    el.insertAdjacentHTML("beforeend", "<b>" + t + "</b>");
+    cost(el, ore, gas, speed);
   }
 }
+function cost(el, ore, gas, speed) {
+  el.insertAdjacentHTML(
+    "beforeend",
+    "<span>◆ ORE " +
+      ore +
+      "</span><span>⬢ PLASMA " +
+      gas +
+      "</span>" +
+      (speed ? "<span>▣ SUPPLY 1</span>" : "") +
+      "<em></em>",
+  );
+}
+function updateCommands() {
+  const u = selected[0];
+  if (context !== u) commands(u);
+  const b = g.sides[0],
+    [used, cap] = g.supply(0);
+  for (const el of $("actions").querySelectorAll("button")) {
+    const t = el.dataset.type;
+    if (!t && !el.dataset.repair) continue;
+    const [ore, gas] = t ? specs[t] : [40, 0];
+    const error = t
+      ? g.check(t, 0, null, u)
+      : u.hp >= u.max
+        ? "Full HP"
+        : b.ore < 40
+          ? "Need ore"
+          : null;
+    el.disabled = !!error;
+    el.classList.toggle("active", placing === t && !!t);
+    el.querySelectorAll("span").forEach((span, i) =>
+      span.classList.toggle(
+        "short",
+        [b.ore < ore, b.plasma < gas, used >= cap][i],
+      ),
+    );
+    el.querySelector("em").textContent =
+      error && !error.startsWith("Need")
+        ? error.replace("Requires ", "Needs ")
+        : "";
+    el.title = error || descriptions[names.indexOf(t)] || "Restore hull";
+  }
+}
+function flag(p) {
+  if (!g.setRally(rally, p)) return toast("Choose open ground");
+  rally = null;
+  toast("Rally point set");
+  hud();
+}
 function objective() {
+  if (rally) return "Tap ground or minimap to rally · Flag cancels";
   if (placing)
     return "Place " + placing + " inside radius · tap its button to cancel";
   const own = g.own(0),
     has = (t) => own.some((u) => u.type === t);
   if (mission) {
     if (!g.sides[0].mined)
-      return "01 / Trucks auto-harvest blue ore and violet plasma";
+      return "01 / HQ → Build a Refinery · truck mines blue ore";
     if (!has("Refinery"))
       return "02 / Build a Refinery beside the crystals to boost income";
     if (!has("Barracks")) return "03 / Build a Barracks for infantry";
     if (own.filter((u) => u.damage && u.speed).length < 6)
       return "04 / Train six soldiers · Supply Depots add 8 capacity";
-    if (!has("Factory")) return "05 / Build a Factory to unlock vehicles";
-    if (!has("Tech Lab"))
-      return "06 / Build a Tech Lab, then research via Support";
+    if (!has("Factory"))
+      return "05 / HQ → train a truck for violet plasma and build a Factory";
+    if (!has("Tech Lab")) return "06 / Build a Tech Lab, select it to research";
     if (!g.sides[0].tech.length)
-      return "07 / Research Damage or Armor in Support";
+      return "07 / Research Damage or Armor at the Tech Lab";
     return "08 / Select your army · jump east on map · attack red HQ";
   }
   return g.endless
@@ -317,20 +434,8 @@ function hud() {
   $("cap").textContent = "SUP " + g.supply(0).join("/");
   $("clock").textContent = clock(g.time / g.rate);
   $("hint").textContent = objective();
-  for (let el of $("actions").children) {
-    let t = el.dataset.type,
-      error = g.check(t);
-    el.classList.toggle("dim", !!error);
-    el.classList.toggle("active", placing === t);
-    el.title = descriptions[names.indexOf(t)] + (error ? " · " + error : "");
-    el.lastChild.textContent =
-      error === "Researched"
-        ? "✓"
-        : error?.startsWith("Rank")
-          ? error
-          : specs[t].slice(0, 2).join("/");
-  }
   selected = selected.filter((u) => u.hp > 0);
+  updateCommands();
   let u = selected[0],
     panel = $("selection");
   panel.replaceChildren();
@@ -381,12 +486,22 @@ function radar() {
     let r = u.speed ? 8 : 16;
     mini.fillRect(u.x - r, u.y - r, r * 2, r * 2);
   }
+  for (const u of g.units)
+    if (!u.side && u.rally) {
+      mini.fillStyle = "#ffef82";
+      mini.fillRect(u.rally.x - 12, u.rally.y - 12, 24, 24);
+    }
   mini.strokeStyle = "#eee";
   mini.lineWidth = 5;
   mini.strokeRect(cam.x, cam.y, field.width, field.height);
   mini.restore();
 }
 map.onpointerdown = (e) => {
+  if (rally)
+    return flag({
+      x: (e.offsetX / map.clientWidth) * g.w,
+      y: (e.offsetY / map.clientHeight) * g.h,
+    });
   map.setPointerCapture(e.pointerId);
   center({
     x: (e.offsetX / map.clientWidth) * g.w,
@@ -467,12 +582,13 @@ field.onpointerup = (e) => {
     p = point(e);
   drag = null;
   if (d.pan && dist(cam, d.cam) > 5) return;
+  if (rally) return flag(p);
   if (placing) {
     if (d.button === 2) {
       placing = null;
       return;
     }
-    let err = g.buy(placing, 0, p);
+    let err = g.buy(placing, 0, p, context);
     if (err) return toast(err);
     selected = [g.units.at(-1)];
     placing = null;
@@ -495,17 +611,11 @@ field.onpointerup = (e) => {
   if (d.button === 2) return order(p, hit);
   if (hit && !hit.side) {
     selected =
-      squad && hit.speed
+      squad && hit.speed && hit.damage
         ? g.own(0).filter((u) => u.type === hit.type && visible(u))
         : [hit];
-    if (!hit.speed)
-      openTab(
-        hit.type === "Tech Lab"
-          ? "Support"
-          : ["HQ", "Barracks", "Factory"].includes(hit.type)
-            ? "Train"
-            : "Build",
-      );
+    commands(hit);
+    hud();
   } else if (squad || e.pointerType === "touch") order(p, hit);
   else selected = [];
 };
@@ -520,12 +630,20 @@ window.onkeydown = (e) => {
   }
   keys[k] = true;
   if (k === "escape") {
-    if (placing) placing = null;
+    if (rally || placing) rally = placing = null;
     else pause();
   }
-  if (k === "h") center(g.sides[0].home);
+  if (k === "h") {
+    selected = [g.sides[0].home];
+    center(selected[0]);
+    hud();
+  }
   if (k === "q") army();
-  if ("btu".includes(k)) openTab({ b: "Build", t: "Train", u: "Support" }[k]);
+  if (k === "b") {
+    selected = [g.sides[0].home];
+    commands(selected[0], "build");
+    hud();
+  }
 };
 window.onkeyup = (e) => delete keys[e.key.toLowerCase()];
 window.onblur = () => {
@@ -543,7 +661,18 @@ function loop(now) {
   clamp();
   const before = g.sides[0].home.hp,
     wave = g.wave;
+  const player = g.sides[0],
+    ore = player.ore,
+    gas = player.plasma,
+    count = g.units.length;
   g.tick(dt);
+  if (
+    selected[0] !== context ||
+    ore !== player.ore ||
+    gas !== player.plasma ||
+    count !== g.units.length
+  )
+    hud();
   if (g.wave !== wave) toast("Wave " + g.wave + " inbound");
   if (before > g.sides[0].home.hp && now > alarm) {
     toast("HQ under attack");

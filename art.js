@@ -1,3 +1,4 @@
+import { tile } from "./terrain.js";
 import { names } from "./engine.js";
 const source = new Image();
 source.src = "mockup-a-faithful-ps1.png";
@@ -106,7 +107,8 @@ export function prepare() {
     ] = c.canvas;
   });
 }
-export function terrain(w, h) {
+export function terrain(grid) {
+  const { w, h } = grid;
   let c = canvas(w, h),
     rand = Math.random;
   c.fillStyle = "#332e31";
@@ -119,18 +121,6 @@ export function terrain(w, h) {
     for (let y = 0; y < h; y += 56) {
       c.strokeStyle = "#96826c27";
       c.strokeRect(x, y, 79, 55);
-    }
-  for (let y of [0, h - 4])
-    for (let x = -15; x < w; x += 15) {
-      let r = rand() * 24 + 9;
-      c.fillStyle = "#17141c";
-      c.beginPath();
-      c.ellipse(x, y, 28, r, 0, 0, 7);
-      c.fill();
-      c.fillStyle = "#49404a";
-      c.beginPath();
-      c.ellipse(x, y - 7, 23, r * 0.63, 0, 0, 7);
-      c.fill();
     }
   // Broken service roads, apron markings and basalt outcrops
   for (let side of [0, 1]) {
@@ -166,21 +156,17 @@ export function terrain(w, h) {
       c.fillRect(a, b, r, 1);
     }
   }
-  for (let [x, y, size] of [
-    [0, 0.27, 0.91],
-    [0.31, 0.22, 1.15],
-    [0.39, 0.29, 0.74],
-    [0.33, 0.81, 1.25],
-    [0.64, 0.86, 1.32],
-    [0.55, 0.18, 1],
-    [0.89, 0.2, 1.2],
-    [0.52, 0.69, 0.55],
-    [0.96, 0.84, 1.2],
-  ]) {
-    c.drawImage(sprites.Ridge, w * x - 52, h * y - 54, size * 153, size * 91);
-  }
-  c.drawImage(sprites.Relay, w * 0.405, h * 0.32 - 42, 35, 64);
-  c.drawImage(sprites.Relay, w * 0.59, h * 0.71 - 42, 35, 64);
+  grid.rocks.forEach((blocked, i) => {
+    if (!blocked) return;
+    const { x, y } = grid.center(i);
+    c.fillStyle = "#100e16";
+    c.fillRect(x - tile / 2, y - tile / 2, tile, tile);
+    c.drawImage(sprites.Ridge, x - 19, y - 22, 39, 38);
+    if (!grid.rocks[i + grid.cols]) {
+      c.fillStyle = "#675961";
+      c.fillRect(x - 16, y + 14, 32, 2);
+    }
+  });
   let pixels = c.getImageData(0, 0, w, h),
     data = pixels.data;
   for (let j = 0; j < data.length; j += 4) {
@@ -259,6 +245,23 @@ export function draw(c, g, cam, selected, placing, pointer, box) {
     c.fillStyle = color;
     c.fillRect(-r, -h * 0.85 - 6, (r * 2 * u.hp) / u.max, 2);
     c.restore();
+  }
+  for (const u of g.units) {
+    if (!u.rally || u.side) continue;
+    const { x, y } = u.rally;
+    if (selected.includes(u)) {
+      c.setLineDash([4, 5]);
+      c.strokeStyle = "#d1ec9e";
+      c.beginPath();
+      c.moveTo(u.x, u.y);
+      c.lineTo(x, y);
+      c.stroke();
+      c.setLineDash([]);
+    }
+    c.fillStyle = "#ffef82";
+    c.fillRect(x, y - 27, 2, 28);
+    c.fillRect(x + 2, y - 27, 15, 10);
+    ring({ x, y }, 8, "#ffef82");
   }
   for (let f of g.fx) {
     if (f.to) {

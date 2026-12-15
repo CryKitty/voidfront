@@ -1,3 +1,4 @@
+import { Basin } from "./terrain.js";
 // Ore, plasma, hull, producer, speed, range, damage, cooldown, rank
 export const specs = {
   HQ: [500, 100, 1800, null, 0, 100, 12, 1],
@@ -41,11 +42,12 @@ export class Game {
     this.hard = hard;
     this.endless = mode === "Endurance";
     this.fast = mode === "Blitz";
-    this.rate = this.fast ? 1.15 : 0.58;
-    this.w = this.fast ? 820 : 1440;
-    this.h = this.fast ? 480 : 720;
+    this.rate = this.fast ? 0.95 : 0.54;
+    this.grid = new Basin(this.fast);
+    this.w = this.grid.w;
+    this.h = this.grid.h;
     this.time = this.wave = this.order = this.plan = 0;
-    this.next = hard ? 75 : 125;
+    this.next = hard ? 90 : 150;
     this.units = [];
     this.fields = [];
     this.fx = [];
@@ -55,18 +57,16 @@ export class Game {
       for (let [x, y, type] of [
         [-60, 112, "Ore"],
         [112, -110, "Plasma"],
-        [this.w * 0.33, 120, "Ore"],
-        [this.w * 0.28, -140, "Plasma"],
+        [this.w / 2 - 236, 144, "Ore"],
+        [this.w / 2 - 236, -144, "Plasma"],
       ])
         this.fields.push({ ...point(x, y), type });
-      for (let j = 0; j < 2; j++)
-        this.add(i, "Harvester", home.x, home.y + 44).field =
-          this.fields[i * 4 + j];
+      this.add(i, "Harvester", home.x, home.y + 44).field = this.fields[i * 4];
       for (let j = 0; j < (i && hard ? 6 : 3); j++)
         this.add(i, "Trooper", home.x + (i ? -94 : 94), home.y + j * 20 - 24);
       return {
         home,
-        ore: this.fast ? 650 : 400,
+        ore: 100,
         plasma: 100,
         tech: [],
         mined: 0,
@@ -109,11 +109,18 @@ export class Game {
       12 + 8 * a.filter((u) => u.type === "Supply Depot").length,
     ];
   }
-  check(t, i = 0, p) {
+  check(t, i = 0, p, producer) {
     const [o, g, h, req, s, , , , unlock] = specs[t],
       a = this.own(i),
       b = this.sides[i],
       has = (n) => a.some((u) => u.type === n);
+    if (
+      producer &&
+      (!a.includes(producer) ||
+        producer.hp <= 0 ||
+        producer.type !== (h && !s ? "HQ" : req))
+    )
+      return "Invalid producer";
     if (!i && unlock > this.rank) return "Rank " + unlock;
     if (!h && b.tech.includes(t)) return "Researched";
     if (t.endsWith(" II") && !b.tech.includes(t.split(" ")[0]))
@@ -124,11 +131,13 @@ export class Game {
     if (s) {
       let [used, cap] = this.supply(i);
       if (used >= cap) return "Build Supply Depot";
-      if (!a.some((u) => u.type === req && !u.job)) return req + " busy";
+      if (producer?.job || !a.some((u) => u.type === req && !u.job))
+        return req + " busy";
     }
     if (b.ore < o || b.plasma < g)
       return "Need " + o + " ore / " + g + " plasma";
     if (h && !s && p) {
+      if (!this.grid.fits(p, t === "HQ" ? 48 : 32)) return "Rock formation";
       if (
         p.x < 40 ||
         p.y < 40 ||
@@ -145,8 +154,8 @@ export class Game {
         return "Site occupied";
     }
   }
-  buy(t, i = 0, p) {
-    const error = this.check(t, i, p);
+  buy(t, i = 0, p, producer) {
+    const error = this.check(t, i, p, producer);
     if (error) return error;
     const [o, g, h, req, s] = specs[t],
       b = this.sides[i];
@@ -154,11 +163,21 @@ export class Game {
     b.plasma -= g;
     if (!h) b.tech.push(t);
     else if (s)
-      this.own(i).find((u) => u.type === req && !u.job).job = {
+      (producer ?? this.own(i).find((u) => u.type === req && !u.job)).job = {
         t,
         left: o / 17,
       };
     else this.add(i, t, p.x, p.y);
+  }
+  setRally(producer, p) {
+    if (
+      !this.units.includes(producer) ||
+      !["HQ", "Barracks", "Factory"].includes(producer.type) ||
+      !this.grid.open(p)
+    )
+      return false;
+    producer.rally = { x: p.x, y: p.y };
+    return true;
   }
   ai() {
     const a = this.own(1),
@@ -248,8 +267,16 @@ export class Game {
         allies = teams[i],
         enemy = this.sides[1 - i].home;
       if (u.job && (u.job.left -= dt) <= 0) {
-        let v = this.add(i, u.job.t, u.x + (i ? -1 : 1) * (u.r + 15), u.y + 18);
-        if (v.type === "Harvester") v.field = this.fields[i * 4];
+        const spawn = this.grid.nearest({
+          x: u.x + (i ? -1 : 1) * (u.r + 15),
+          y: u.y + 18,
+        });
+        const v = this.add(i, u.job.t, spawn.x, spawn.y);
+        if (u.rally) v.move = { ...u.rally };
+        else if (v.type === "Harvester") {
+          const plasma = i && !allies.some((a) => a.field?.type === "Plasma");
+          v.field = this.fields[i * 4 + Number(plasma)];
+        }
         u.job = null;
       }
       let goal = u.move,
@@ -264,6 +291,7 @@ export class Game {
           if (u.load) {
             b[u.load.toLowerCase()] +=
               (u.load === "Ore" ? 54 : 30) *
+              0.8 *
               (allies.some((v) => v.type === "Refinery") ? 1.6 : 1);
             b.mined++;
             u.load = null;
@@ -278,15 +306,11 @@ export class Game {
         if (u.target?.hp <= 0) u.target = null;
         let target = u.target,
           nearest = Infinity;
-        if (target && dist(u, target) > u.range + target.r) target = null;
+        if (target && dist(u, target) > u.range + target.r + 1) target = null;
         if (!target)
           for (let v of teams[1 - i]) {
             let d = dist(u, v) - v.r;
-            if (
-              v.hp > 0 &&
-              d < nearest &&
-              d <= u.range + (i && u.speed ? 65 : 0)
-            ) {
+            if (v.hp > 0 && d < nearest && d <= u.range + 1) {
               target = v;
               nearest = d;
             }
@@ -318,13 +342,21 @@ export class Game {
       }
       if (!u.speed || u.hp <= 0) continue;
       if (goal) {
-        let d = dist(u, goal);
-        if (d > stop + 0.1) {
-          let f = Math.min(d - stop, dt * u.speed) / d;
-          u.x += (goal.x - u.x) * f;
-          u.y += (goal.y - u.y) * f;
+        if (!this.grid.open(goal) && goal === u.move)
+          goal = u.move = this.grid.nearest(goal);
+        const distance = dist(u, goal);
+        if (distance > stop + 0.01) {
+          const point = this.grid.waypoint(u, goal);
+          const d = dist(u, point);
+          if (d > 0) {
+            const f =
+              Math.min(point === goal ? distance - stop : d, dt * u.speed) / d;
+            u.x += (point.x - u.x) * f;
+            u.y += (point.y - u.y) * f;
+          }
         } else if (goal === u.move) u.move = null;
       }
+      const prevPos = { x: u.x, y: u.y };
       for (let v of allies) {
         if (u.field || v === u || !v.speed || Math.abs(u.x - v.x) > 30)
           continue;
@@ -335,6 +367,8 @@ export class Game {
           u.y += d ? ((u.y - v.y) / d) * over * 0.18 : 0.2;
         }
       }
+      if (!this.grid.open(u) || !this.grid.clear(prevPos, u))
+        Object.assign(u, prevPos);
       u.x = Math.max(8, Math.min(this.w - 8, u.x));
       u.y = Math.max(8, Math.min(this.h - 8, u.y));
     }

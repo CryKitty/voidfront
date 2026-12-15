@@ -7,13 +7,13 @@ From the repository root run `python3 -m http.server 8000` and open http://local
 
 ## First match
 
-Choose Deploy → Campaign → First Light for a guided game. Your two trucks start on ore and plasma routes. Select a truck and issue an order on a resource to change its route. A refinery receives deliveries and improves yields. Prices show ore / plasma. Pick a building and click or tap inside the base radius. The starting HQ is the objective even if you add another production HQ.
+Choose Deploy → Campaign → First Light for a guided game. Each side starts with 100 Ore, 100 Plasma and one truck mining Ore. Select HQ to train a second truck for Plasma. Select a truck and issue an order on a resource to change its route. A refinery receives deliveries and improves yields. Select HQ → Build, then pick a structure and click or tap inside the base radius. The starting HQ is the objective even if you add another production HQ.
 
-Barracks train Troopers and anti-armor Lancers. A Factory adds Wraiths. A Tech Lab enables Bulwarks, unlocked Siege Coils and the Support research panel. Add Supply Depots for eight more population each. Select an army, use the minimap to jump east and order an attack on the red HQ. Endurance instead measures time until your original HQ falls.
+Barracks train Troopers and anti-armor Lancers. A Factory adds Wraiths. Select a Tech Lab to research damage and armor. It also unlocks Bulwarks and rank-eligible Siege Coils at the Factory. HQ → Support repairs the selected HQ or selects nearby defenders. Select Flag at an HQ, Barracks or Factory and tap open ground or the minimap to route future units there. A rallied truck waits for a resource order on arrival. Add Supply Depots for eight more population each. Select an army, use the minimap to jump east and order an attack on the red HQ. Endurance instead measures time until your original HQ falls.
 
 - Classic defaults on desktop. Click or drag a box to select and right-click to issue orders. Pan with WASD or middle drag. Ctrl + 1–3 stores groups and 1–3 recalls them.
-- Squad defaults on touch. Tap a unit for its visible type group, or Select All for visible combat units. Tap terrain to move or an enemy to attack. Drag to pan.
-- Tap the minimap to jump. B, T and U open Build, Train and Support. Q selects combat units, H returns home and Escape cancels placement or pauses. Switch controls in Settings.
+- Squad defaults on touch. Tap a truck individually or a soldier for its visible type group, or Select All for visible combat units. Tap terrain to move or an enemy to attack. Drag to pan.
+- Tap the minimap to jump. B selects HQ and opens Build. Q selects combat units, H returns home and Escape cancels placement or pauses. Switch controls in Settings.
 
 Rank and control preferences stay in this browser's localStorage. Completed matches earn one XP per six seconds plus 100 for victory or 40 for defeat. Each 100 XP adds a rank. Ranks 2–5 unlock tier II research, Siege Coil, hard AI and a harder campaign variant respectively. Add mission definitions in the missions array in engine.js.
 
