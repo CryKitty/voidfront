@@ -1,3 +1,4 @@
+import { upgrades, escortCap } from "./clash.js";
 import {
   OrderPreview,
   progress as fraction,
@@ -37,7 +38,8 @@ let g,
   keys = {},
   last = 0;
 const preview = new OrderPreview();
-let showingSite = false;
+let showingSite = false,
+  choosing = false;
 const clock = (t) =>
   [Math.floor(t / 60), Math.floor(t % 60)]
     .map((x) => String(x).padStart(2, "0"))
@@ -52,6 +54,7 @@ function button(parent, label, fn, active = false) {
 }
 function screen(title, info, options) {
   running = false;
+  choosing = false;
   $("groupBar").hidden = true;
   $("status").inert = true;
   $("battle").inert = true;
@@ -103,9 +106,21 @@ function progress() {
   );
 }
 function modes() {
-  screen("Select mode", "Destroy the eastern HQ. Protect yours.", [
+  screen("Select mode", "Choose a battlefield and objective.", [
     ["Skirmish · 10–15 min", () => start("Skirmish")],
     ["Blitz · 5 min", () => start("Blitz")],
+    [
+      "Hero Clash · 8–12 min",
+      () =>
+        screen(
+          "Hero Clash",
+          "Lead Commander Vale. Tap ground to move or an enemy to attack. Stand on gold ruins for 5 seconds to dig. Hold the red Pylon for 10 seconds or defeat its commander. Return to your Pylon to heal. Escort groups take one order, then follow again.",
+          [
+            ["Deploy Hero", () => start("Hero Clash")],
+            ["Back", modes],
+          ],
+        ),
+    ],
     ["Endurance · survive", () => start("Endurance")],
     ["Campaign", campaign],
     [
@@ -139,10 +154,12 @@ function campaign() {
 function settings() {
   screen(
     "Controls",
-    (squad
-      ? "Tap a soldier for its squad or a truck to select it individually. Tap ground to move or an enemy to attack. Drag to pan."
-      : "Drag a selection box or click a unit. Right-click to move or attack. On touch, tap a destination. Middle-drag or WASD to pan. Ctrl + 1–3 saves groups, 1–3 recalls.") +
-      "<br><br>Tap the map to jump. Select harvesters and order them to blue ore or purple plasma. Build near your structures. Tap an item to inspect and again to order. Select HQ to build, Barracks or Factory to train and Tech Lab to research. Flag sets a rally point.<br><br>B select HQ and build · Q select army · H home · Esc pause / cancel",
+    g?.clash
+      ? "Tap to move Vale or attack an enemy. Select an escort type for one group order. Tap Hero to recenter. Calls cost Ore. Gold caches take 5 seconds and the red Pylon takes 10. Return to the teal ring to heal."
+      : (squad
+          ? "Tap a soldier for its squad or a truck to select it individually. Tap ground to move or an enemy to attack. Drag to pan."
+          : "Drag a selection box or click a unit. Right-click to move or attack. On touch, tap a destination. Middle-drag or WASD to pan. Ctrl + 1–3 saves groups, 1–3 recalls.") +
+          "<br><br>Tap the map to jump. Select harvesters and order them to blue ore or purple plasma. Build near your structures. Tap an item to inspect and again to order. Select HQ to build, Barracks or Factory to train and Tech Lab to research. Flag sets a rally point.<br><br>B select HQ and build · Q select army · H home · Esc pause / cancel",
     [
       [
         squad ? "Squad → Switch to Classic" : "Classic → Switch to Squad",
@@ -172,7 +189,8 @@ function pause() {
 }
 function resume() {
   running = true;
-  $("groupBar").hidden = false;
+  choosing = false;
+  $("groupBar").hidden = !g.groups().length;
   $("status").inert = false;
   $("battle").inert = false;
   $("overlay").hidden = true;
@@ -189,8 +207,8 @@ function finish() {
     (g.endless ? "Survived " : "Match time ") +
       clock(seconds) +
       " · " +
-      g.wave +
-      " waves<br>+" +
+      (g.clash ? "Level " + g.sides[0].level : g.wave + " waves") +
+      "<br>+" +
       gain +
       " XP" +
       (old < rank(xp) ? " · Rank advanced" : ""),
@@ -218,7 +236,13 @@ function start(mode, m) {
   context = null;
   hud();
   resume();
-  toast(squad ? "Squad · Tap to command" : "Classic · Right-click to command");
+  toast(
+    g.clash
+      ? "Tap to move · Hold gold ruins to dig"
+      : squad
+        ? "Squad · Tap to command"
+        : "Classic · Right-click to command",
+  );
 }
 function resize() {
   if (!g) return;
@@ -273,6 +297,83 @@ function icon(parent, t) {
   c.getContext("2d").drawImage(img, 0, 0);
   parent.append(c);
 }
+function clashCommands(u, offset) {
+  const b = g.sides[0],
+    c = g.clash;
+  button("controls", "Hero", () => {
+    selected = [b.home];
+    center(b.home);
+    hud();
+  });
+  if (u !== b.home) {
+    $("actions").textContent =
+      (u?.type || "Escort") + " · Tap a destination or enemy";
+    return;
+  }
+  const pages = Math.ceil(c.roster.length / 3);
+  button("controls", "Calls " + (offset + 1) + "/" + pages + " ›", () => {
+    commands(u, "main", (offset + 1) % pages);
+    hud();
+  });
+  for (const t of c.roster.slice(3 * offset, 3 * offset + 3)) {
+    const el = button("actions", "", () => {
+      if (c.call(t)) toast(t + " deployed");
+      hud();
+    });
+    el.dataset.call = t;
+    icon(el, t);
+    el.insertAdjacentHTML(
+      "beforeend",
+      "<b>" + t + "</b><span>◆ " + specs[t][0] + " ORE</span>",
+    );
+  }
+}
+function showChoice() {
+  const reward = g.clash.pending[0];
+  screen(
+    reward.source,
+    "Choose one upgrade for this match.",
+    reward.choices.map((k) => {
+      const [symbol, title, detail] = upgrades[k];
+      return [
+        symbol + " " + title + " · " + detail,
+        () => {
+          g.clash.choose(k);
+          resume();
+          hud();
+        },
+      ];
+    }),
+  );
+  choosing = true;
+}
+function heroCard(panel, b) {
+  const h = b.home;
+  icon(panel, "Hero");
+  const badges = b.mods
+    .map((n, k) => (n ? upgrades[k][0] + (n > 1 ? n : "") : ""))
+    .join("");
+  panel.insertAdjacentHTML(
+    "beforeend",
+    "<div>Vale · LV " +
+      b.level +
+      "<br>HP " +
+      Math.ceil(h.hp) +
+      "/" +
+      h.max +
+      '<progress value="' +
+      h.hp +
+      '" max="' +
+      h.max +
+      '"></progress>XP ' +
+      b.xp +
+      "/" +
+      b.needed +
+      '<span class="mods">' +
+      badges +
+      "</span></div>",
+  );
+}
 function commands(u, menu = "main", offset = 0) {
   context = u;
   preview.type = null;
@@ -282,6 +383,7 @@ function commands(u, menu = "main", offset = 0) {
   page = offset;
   $("controls").replaceChildren();
   $("actions").replaceChildren();
+  if (g.clash) return clashCommands(u, offset);
   const control = (label, fn) => button("controls", label, fn);
   if (u?.site) {
     $("actions").textContent = "Construction in progress";
@@ -403,6 +505,16 @@ function cost(el, ore, gas, speed) {
 function updateCommands() {
   const u = selected[0];
   if (context !== u || showingSite !== !!u?.site) commands(u);
+  if (g.clash) {
+    for (const el of $("actions").querySelectorAll("[data-call]")) {
+      el.disabled = !g.clash.available(el.dataset.call);
+      el.lastChild.classList.toggle(
+        "short",
+        g.sides[0].ore < specs[el.dataset.call][0],
+      );
+    }
+    return;
+  }
   describe(u);
   const b = g.sides[0],
     [used, cap] = g.supply(0);
@@ -480,6 +592,21 @@ function flag(p) {
   hud();
 }
 function objective() {
+  if (g.clash) {
+    const [b, e] = g.sides;
+    if (e.channel > 0)
+      return "Defend your Pylon · " + Math.floor(e.channel * 10) + "%";
+    if (b.channel > 0)
+      return "Hold enemy Pylon · " + Math.floor(b.channel * 10) + "%";
+    const dig = g.clash.sites.find(
+      (s) => s.owner === null && s.progress[0] > 0,
+    );
+    if (dig) return "Digging · " + Math.floor(dig.progress[0] * 20) + "%";
+    return (
+      "Hold red Pylon 10s · Escort in " + Math.ceil(Math.max(0, b.next)) + "s"
+    );
+  }
+
   if (rally) return "Tap ground or minimap to rally · Flag cancels";
   if (placing) return "Place " + placing + " inside radius · Back cancels";
   const own = g.active(0),
@@ -511,18 +638,19 @@ function statusText(id, value) {
   if (el.textContent !== value) el.textContent = value;
 }
 function hud() {
-  const counts = g.counts();
-  for (const el of $("groupBar").children) {
-    const n = el.dataset.type
-      ? counts[el.dataset.type]
-      : g.own(0).filter((v) => v.speed && v.damage).length;
-    el.firstChild.textContent = n;
-    el.disabled = !n;
-  }
+  setupGroups();
+  if (g.clash) selected = selected.filter((u) => u.hp > 0);
+  if (g.clash && !selected.length) selected = [g.sides[0].home];
   let b = g.sides[0];
   statusText("ore", "◆ ORE " + Math.floor(b.ore));
   statusText("gas", "⬢ PLASMA " + Math.floor(b.plasma));
-  statusText("cap", "SUP " + g.supply(0).join("/"));
+  statusText(
+    "cap",
+    "SUP " +
+      (g.clash
+        ? g.clash.escorts(0).length + "/" + escortCap
+        : g.supply(0).join("/")),
+  );
   statusText("clock", clock(g.time / g.rate));
   $("hint").textContent = objective();
   selected = selected.filter((u) => u.hp > 0);
@@ -530,6 +658,7 @@ function hud() {
   let u = selected[0],
     panel = $("selection");
   panel.replaceChildren();
+  if (g.clash) return heroCard(panel, b);
   if (!u) {
     panel.textContent = "No selection";
     return;
@@ -604,6 +733,21 @@ function radar() {
       mini.fillStyle = "#ffef82";
       mini.fillRect(u.rally.x - 12, u.rally.y - 12, 24, 24);
     }
+  if (g.clash) {
+    for (const site of g.clash.sites)
+      if (site.owner === null) {
+        mini.fillStyle = "#ffda52";
+        mini.fillRect(site.x - 26, site.y - 26, 52, 52);
+      }
+    g.sides.forEach(({ home, anchor }, i) => {
+      mini.strokeStyle = i ? "#ff5548" : "#88ffdb";
+      mini.lineWidth = 8;
+      mini.strokeRect(anchor.x - 45, anchor.y - 45, 90, 90);
+      mini.beginPath();
+      mini.arc(home.x, home.y, 36, 0, 7);
+      mini.stroke();
+    });
+  }
   mini.strokeStyle = "#eee";
   mini.lineWidth = 5;
   mini.strokeRect(cam.x, cam.y, field.width, field.height);
@@ -634,18 +778,30 @@ function visible(u) {
 }
 function army() {
   placing = null;
-  selected = g.own(0).filter((u) => u.speed && u.damage);
+  selected = g.own(0).filter((u) => u.speed && u.damage && u.type !== "Hero");
   toast(selected.length + " combat units");
 }
 $("pause").onclick = pause;
 function setupGroups() {
-  for (const type of [...unitTypes, null]) {
+  const list = g.groups(),
+    bar = $("groupBar");
+  bar.hidden = !list.length || $("battle").inert;
+  const key = list.map((v) => v.type || "ALL").join(",");
+  bar.classList.toggle("full", list.length > 6);
+  if (key === bar.dataset.key) {
+    list.forEach(({ n }, i) => (bar.children[i].firstChild.textContent = n));
+    return;
+  }
+  bar.dataset.key = key;
+  bar.replaceChildren();
+  for (const { type, n } of list) {
     const el = button("groupBar", "", () => {
       if (type) selected = g.own(0).filter((u) => u.type === type);
       else army();
       hud();
     });
     el.append(document.createElement("span"));
+    el.firstChild.textContent = n;
     el.setAttribute("aria-label", type || "All combat units");
     if (type) {
       el.dataset.type = type;
@@ -698,7 +854,7 @@ field.onpointerdown = (e) => {
   drag = {
     ...pointer,
     cam: { ...cam },
-    pan: squad || e.button === 1,
+    pan: !!g.clash || squad || e.button === 1,
     button: e.button,
   };
 };
@@ -717,6 +873,29 @@ field.onpointerup = (e) => {
     p = point(e);
   drag = null;
   if (d.pan && dist(cam, d.cam) > 5) return;
+  if (g.clash) {
+    const b = g.sides[0],
+      enemy = g
+        .own(1)
+        .filter(
+          (v) =>
+            dist(v, p) < Math.max(22, v.r * 1.5) ||
+            (v.type === "Hero" &&
+              Math.abs(v.x - p.x) < 26 &&
+              v.y - p.y > 0 &&
+              v.y - p.y < 65),
+        )
+        .sort((a, b) => dist(a, p) - dist(b, p))[0];
+    if (dist(b.home, p) < 23 && !enemy) {
+      selected = [b.home];
+      hud();
+      return;
+    }
+    g.clash.command(selected, p, enemy);
+    selected = [b.home];
+    hud();
+    return;
+  }
   if (rally) return flag(p);
   if (placing) {
     if (d.button === 2) {
@@ -766,7 +945,7 @@ field.onpointerup = (e) => {
 window.onkeydown = (e) => {
   if (!running) return;
   let k = e.key.toLowerCase();
-  if (["1", "2", "3"].includes(k)) {
+  if (!g.clash && ["1", "2", "3"].includes(k)) {
     e.preventDefault();
     if (e.ctrlKey) groups[k] = selected.slice();
     else selected = groups[k] || [];
@@ -784,8 +963,8 @@ window.onkeydown = (e) => {
     center(selected[0]);
     hud();
   }
-  if (k === "q") army();
-  if (k === "b") {
+  if (k === "q" && g.groups().some((v) => !v.type)) army();
+  if (!g.clash && k === "b") {
     selected = [g.sides[0].home];
     commands(selected[0], "build");
     hud();
@@ -799,8 +978,8 @@ let refresh = 0,
   alarm = 0;
 function loop(now) {
   requestAnimationFrame(loop);
-  if (!running) return;
-  let dt = Math.min(0.12, (now - last) / 1000);
+  if (!running && !choosing) return;
+  let dt = Math.max(0, Math.min(0.12, (now - last) / 1000));
   last = now;
   cam.x += dt * 380 * ((keys.d || 0) - (keys.a || 0));
   cam.y += dt * 380 * ((keys.s || 0) - (keys.w || 0));
@@ -821,10 +1000,11 @@ function loop(now) {
     hud();
   if (g.wave !== wave) toast("Wave " + g.wave + " inbound");
   if (before > g.sides[0].home.hp && now > alarm) {
-    toast("HQ under attack");
+    toast(g.clash ? "Hero under attack" : "HQ under attack");
     alarm = now + 6000;
   }
   if (g.result) return finish();
+  if (g.clash?.pending.length && !choosing) showChoice();
   draw(
     ctx,
     g,
@@ -842,6 +1022,5 @@ function loop(now) {
 }
 await ready;
 prepare();
-setupGroups();
 menu();
 requestAnimationFrame(loop);

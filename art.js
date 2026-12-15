@@ -1,3 +1,4 @@
+import { makeSprites, activeSprite } from "./sprites.js";
 import { tile } from "./terrain.js";
 import { names } from "./engine.js";
 const source = new Image();
@@ -115,6 +116,7 @@ export function prepare() {
   truck.fillRect(34, 6, 5, 14);
   truck.fillRect(30, 11, 13, 4);
   sprites.Welder = truck.canvas;
+  makeSprites(sprites);
 }
 export function terrain(grid) {
   const { w, h } = grid;
@@ -199,6 +201,19 @@ export function draw(c, g, cam, selected, placing, pointer, box) {
     c.strokeStyle = color;
     c.stroke();
   }
+  if (g.clash) {
+    for (const s of g.clash.sites) {
+      c.globalAlpha = s.owner === null ? 1 : 0.35;
+      c.drawImage(sprites.Cache, s.x - 30, s.y - 35);
+      if (s.owner === null) {
+        ring(s, 48, "#ffda60", 1);
+        c.fillStyle = "#ffda60";
+        c.fillRect(s.x - 26, s.y + 16, (52 * Math.max(...s.progress)) / 5, 4);
+      }
+      c.globalAlpha = 1;
+    }
+    g.sides.forEach((b, i) => ring(b.anchor, 88, i ? "#ff7265" : "#75ffcb", 1));
+  }
   for (let f of g.fields) {
     let { x, y } = f;
     if (f.type === "Ore") {
@@ -224,8 +239,8 @@ export function draw(c, g, cam, selected, placing, pointer, box) {
     const { x, y, type, r } = u,
       color = u.side ? "#fa4145" : "#95ee54";
     if (x < cam.x - 90 || x > cam.x + c.canvas.width + 90) continue;
-    let img = sprites[u.load ? "Loaded" : type],
-      w = r * (u.speed ? 3 : 2.65),
+    let img = activeSprite(u, time, sprites[u.load ? "Loaded" : type]),
+      w = r * (u.speed ? 3 : type === "HQ" ? 2.65 : 3),
       h = (w * img.height) / img.width;
     c.fillStyle = "#0008";
     c.beginPath();
