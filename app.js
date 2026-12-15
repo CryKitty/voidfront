@@ -1,4 +1,15 @@
-import { Game, missions, names, rank, specs, dist } from "./engine.js";
+import {
+  OrderPreview,
+  progress as fraction,
+  unitTypes,
+  research,
+  Game,
+  missions,
+  names,
+  rank,
+  specs,
+  dist,
+} from "./engine.js";
 import { ready, prepare, sprites, terrain, draw } from "./art.js";
 const $ = (id) => document.getElementById(id),
   field = $("field"),
@@ -25,6 +36,8 @@ let g,
   notice,
   keys = {},
   last = 0;
+const preview = new OrderPreview();
+let showingSite = false;
 const clock = (t) =>
   [Math.floor(t / 60), Math.floor(t % 60)]
     .map((x) => String(x).padStart(2, "0"))
@@ -39,7 +52,8 @@ function button(parent, label, fn, active = false) {
 }
 function screen(title, info, options) {
   running = false;
-  $("all").hidden = true;
+  $("groupBar").hidden = true;
+  $("status").inert = true;
   $("battle").inert = true;
   drag = null;
   keys = {};
@@ -59,7 +73,7 @@ function screen(title, info, options) {
 }
 function menu() {
   g = null;
-  $("battle").hidden = true;
+  $("status").hidden = $("battle").hidden = true;
   screen("VOIDFRONT", "<small>TACTICAL COMMAND &nbsp; // &nbsp; 01</small>", [
     ["▶  Deploy", modes],
     ["Commander Rank", progress],
@@ -128,7 +142,7 @@ function settings() {
     (squad
       ? "Tap a soldier for its squad or a truck to select it individually. Tap ground to move or an enemy to attack. Drag to pan."
       : "Drag a selection box or click a unit. Right-click to move or attack. On touch, tap a destination. Middle-drag or WASD to pan. Ctrl + 1–3 saves groups, 1–3 recalls.") +
-      "<br><br>Tap the map to jump. Select harvesters and order them to blue ore or purple plasma. Build near your structures. Select HQ to build, Barracks or Factory to train and Tech Lab to research. Flag sets a rally point.<br><br>B select HQ and build · Q select army · H home · Esc pause / cancel",
+      "<br><br>Tap the map to jump. Select harvesters and order them to blue ore or purple plasma. Build near your structures. Tap an item to inspect and again to order. Select HQ to build, Barracks or Factory to train and Tech Lab to research. Flag sets a rally point.<br><br>B select HQ and build · Q select army · H home · Esc pause / cancel",
     [
       [
         squad ? "Squad → Switch to Classic" : "Classic → Switch to Squad",
@@ -158,7 +172,8 @@ function pause() {
 }
 function resume() {
   running = true;
-  $("all").hidden = false;
+  $("groupBar").hidden = false;
+  $("status").inert = false;
   $("battle").inert = false;
   $("overlay").hidden = true;
   last = performance.now();
@@ -194,7 +209,7 @@ function start(mode, m) {
   mission = m;
   g = new Game(mode, rank(xp), hard || m?.hard);
   g.land = terrain(g.grid);
-  $("battle").hidden = false;
+  $("status").hidden = $("battle").hidden = false;
   selected = [g.sides[0].home];
   groups = {};
   placing = pointer = null;
@@ -233,7 +248,7 @@ function center(p) {
 window.onresize = resize;
 const descriptions = [
   "Command & training",
-  "Faster income · drop-off",
+  "Drop-off · +60% yield",
   "Infantry production",
   "Vehicle production",
   "Supply +8",
@@ -241,10 +256,11 @@ const descriptions = [
   "Research & heavy units",
   "Gather resources",
   "Line infantry",
-  "Anti-armor",
+  "Anti-armor · ×1.8 vs heavy targets",
   "Fast flanker",
   "Heavy mech",
   "Artillery",
+  "Repairs friendly structures · 18 HP per game second",
   "Damage +23%",
   "Armor +15%",
   "Damage +23%",
@@ -259,18 +275,27 @@ function icon(parent, t) {
 }
 function commands(u, menu = "main", offset = 0) {
   context = u;
+  preview.type = null;
+  showingSite = !!u?.site;
+  $("description").hidden = true;
   placing = rally = null;
   page = offset;
   $("controls").replaceChildren();
   $("actions").replaceChildren();
   const control = (label, fn) => button("controls", label, fn);
+  if (u?.site) {
+    $("actions").textContent = "Construction in progress";
+    return;
+  }
   if (!u || u.speed) {
     $("actions").textContent =
-      u?.type === "Harvester"
-        ? "Order to blue ore or violet plasma"
-        : u
-          ? "Combat patrol · Auto-attack on"
-          : "Select a building for orders";
+      u?.type === "Welder"
+        ? "Order to a damaged structure · Auto-repair nearby"
+        : u?.type === "Harvester"
+          ? "Order to blue ore or violet plasma"
+          : u
+            ? "Combat patrol · Auto-attack on"
+            : "Select a building for orders";
     control("HQ", () => {
       selected = [g.sides[0].home];
       center(selected[0]);
@@ -315,16 +340,21 @@ function commands(u, menu = "main", offset = 0) {
       });
     }
     if (["HQ", "Barracks", "Factory"].includes(type)) {
-      control("⚑ Flag", () => {
+      const flagButton = control("⚑", () => {
+        preview.type = null;
         rally = rally ? null : u;
         hud();
       });
-      options = names.slice(7, 13).filter((t) => specs[t][3] === type);
-    } else if (type === "Tech Lab") options = names.slice(13);
+      flagButton.id = "flag";
+      flagButton.setAttribute("aria-label", "Flag");
+      flagButton.title = "Set rally point";
+      options = unitTypes.filter((t) => specs[t][3] === type);
+    } else if (type === "Tech Lab") options = research;
     else $("actions").textContent = descriptions[names.indexOf(type)];
   }
-  if (options.length > 3) {
-    const pages = Math.ceil(options.length / 3);
+  const limit = type === "Factory" || type === "Tech Lab" ? 4 : 3;
+  if (options.length > limit) {
+    const pages = Math.ceil(options.length / limit);
     control("‹ Prev", () => {
       commands(u, menu, (page + pages - 1) % pages);
       hud();
@@ -334,14 +364,22 @@ function commands(u, menu = "main", offset = 0) {
       hud();
     });
   }
-  for (const t of options.slice(page * 3, page * 3 + 3)) {
+  for (const t of options.slice(page * limit, (page + 1) * limit)) {
     const [ore, gas, , , speed] = specs[t];
     const el = button("actions", "", () => {
-      if (menu === "build") placing = placing === t ? null : t;
-      else {
-        const error = g.buy(t, 0, null, u);
-        toast(error || t + (speed ? " in production" : " researched"));
-      }
+      if (preview.type !== t) placing = rally = null;
+      preview.select(t, () => {
+        const reason = g.check(t, 0, null, u);
+        if (reason) return toast(reason);
+        if (menu === "build") {
+          placing = placing === t ? null : t;
+          preview.type = null;
+        } else {
+          const error = g.buy(t, 0, null, u);
+          if (!speed || (!error && g.check(t, 0, null, u))) preview.type = null;
+          toast(error || t + (speed ? " queued" : " researched"));
+        }
+      });
       hud();
     });
     el.dataset.type = t;
@@ -364,7 +402,8 @@ function cost(el, ore, gas, speed) {
 }
 function updateCommands() {
   const u = selected[0];
-  if (context !== u) commands(u);
+  if (context !== u || showingSite !== !!u?.site) commands(u);
+  describe(u);
   const b = g.sides[0],
     [used, cap] = g.supply(0);
   for (const el of $("actions").querySelectorAll("button")) {
@@ -378,8 +417,12 @@ function updateCommands() {
         : b.ore < 40
           ? "Need ore"
           : null;
-    el.disabled = !!error;
-    el.classList.toggle("active", placing === t && !!t);
+    if (t) el.setAttribute("aria-disabled", String(!!error));
+    else el.disabled = !!error;
+    el.classList.toggle(
+      "active",
+      !!t && !error && (placing === t || preview.type === t),
+    );
     el.querySelectorAll("span").forEach((span, i) =>
       span.classList.toggle(
         "short",
@@ -393,6 +436,43 @@ function updateCommands() {
     el.title = error || descriptions[names.indexOf(t)] || "Restore hull";
   }
 }
+function describe(u) {
+  const panel = $("description"),
+    t = preview.type;
+  panel.hidden = !t;
+  if (!t) return;
+  const [ore, gas, hp, , speed, range, damage] = specs[t];
+  const reason = g.check(t, 0, null, u);
+  panel.innerHTML =
+    "<b>" +
+    t +
+    " · " +
+    descriptions[names.indexOf(t)] +
+    "</b>" +
+    "<div>◆ " +
+    ore +
+    " ORE · ⬢ " +
+    gas +
+    " PLASMA" +
+    (speed ? " · 1 SUPPLY" : "") +
+    "</div>" +
+    (hp
+      ? "HP " +
+        hp +
+        (speed
+          ? " · DMG " +
+            (damage || 0) +
+            " · RNG " +
+            (range || 0) +
+            " · SPD " +
+            speed
+          : "")
+      : "") +
+    "<div>" +
+    (reason ||
+      "Tap again to " + (!hp ? "research" : speed ? "train" : "place")) +
+    "</div>";
+}
 function flag(p) {
   if (!g.setRally(rally, p)) return toast("Choose open ground");
   rally = null;
@@ -401,9 +481,8 @@ function flag(p) {
 }
 function objective() {
   if (rally) return "Tap ground or minimap to rally · Flag cancels";
-  if (placing)
-    return "Place " + placing + " inside radius · tap its button to cancel";
-  const own = g.own(0),
+  if (placing) return "Place " + placing + " inside radius · Back cancels";
+  const own = g.active(0),
     has = (t) => own.some((u) => u.type === t);
   if (mission) {
     if (!g.sides[0].mined)
@@ -427,12 +506,24 @@ function objective() {
         clock(Math.max(0, (g.next - g.time) / g.rate))
     : "Destroy enemy HQ  →  " + (g.wave ? "Wave " + g.wave : "");
 }
+function statusText(id, value) {
+  const el = $(id);
+  if (el.textContent !== value) el.textContent = value;
+}
 function hud() {
+  const counts = g.counts();
+  for (const el of $("groupBar").children) {
+    const n = el.dataset.type
+      ? counts[el.dataset.type]
+      : g.own(0).filter((v) => v.speed && v.damage).length;
+    el.firstChild.textContent = n;
+    el.disabled = !n;
+  }
   let b = g.sides[0];
-  $("ore").textContent = "◆ ORE " + Math.floor(b.ore);
-  $("gas").textContent = "⬢ PLASMA " + Math.floor(b.plasma);
-  $("cap").textContent = "SUP " + g.supply(0).join("/");
-  $("clock").textContent = clock(g.time / g.rate);
+  statusText("ore", "◆ ORE " + Math.floor(b.ore));
+  statusText("gas", "⬢ PLASMA " + Math.floor(b.plasma));
+  statusText("cap", "SUP " + g.supply(0).join("/"));
+  statusText("clock", clock(g.time / g.rate));
   $("hint").textContent = objective();
   selected = selected.filter((u) => u.hp > 0);
   updateCommands();
@@ -443,14 +534,36 @@ function hud() {
     panel.textContent = "No selection";
     return;
   }
+  if (u.site || u.queue.length) {
+    const job = u.site || u.queue[0];
+    panel.innerHTML =
+      '<div class="work"><b>' +
+      u.type +
+      " · " +
+      (u.site ? "Building" : u.queue.length + "/5") +
+      '</b><div class="jobs"></div><progress max="1" value="' +
+      fraction(job) +
+      '"></progress></div>';
+    const row = panel.querySelector(".jobs");
+    for (const item of u.site ? [{ t: u.type }] : u.queue) {
+      icon(row, item.t);
+      row.lastChild.title = item.t;
+    }
+    row.insertAdjacentHTML(
+      "beforeend",
+      "<span>" + Math.floor(fraction(job) * 100) + "%</span>",
+    );
+    return;
+  }
   icon(panel, u.type === "Trooper" ? "Pilot" : u.type);
   let hp = Math.ceil(selected.reduce((a, v) => a + v.hp, 0)),
     max = selected.reduce((a, v) => a + v.max, 0);
-  let info = u.job
-    ? u.job.t + " " + Math.ceil(u.job.left / g.rate) + "s"
-    : u.field
-      ? "Mining " + u.field.type
-      : descriptions[names.indexOf(u.type)];
+  let info =
+    u.type === "Welder"
+      ? "Repair crew"
+      : u.field
+        ? "Mining " + u.field.type
+        : descriptions[names.indexOf(u.type)];
   panel.insertAdjacentHTML(
     "beforeend",
     "<div>" +
@@ -487,7 +600,7 @@ function radar() {
     mini.fillRect(u.x - r, u.y - r, r * 2, r * 2);
   }
   for (const u of g.units)
-    if (!u.side && u.rally) {
+    if (!u.side && u.rally && selected.includes(u)) {
       mini.fillStyle = "#ffef82";
       mini.fillRect(u.rally.x - 12, u.rally.y - 12, 24, 24);
     }
@@ -521,20 +634,40 @@ function visible(u) {
 }
 function army() {
   placing = null;
-  selected = g
-    .own(0)
-    .filter((u) => u.speed && u.damage && (!squad || visible(u)));
+  selected = g.own(0).filter((u) => u.speed && u.damage);
   toast(selected.length + " combat units");
 }
 $("pause").onclick = pause;
-$("all").onclick = army;
+function setupGroups() {
+  for (const type of [...unitTypes, null]) {
+    const el = button("groupBar", "", () => {
+      if (type) selected = g.own(0).filter((u) => u.type === type);
+      else army();
+      hud();
+    });
+    el.append(document.createElement("span"));
+    el.setAttribute("aria-label", type || "All combat units");
+    if (type) {
+      el.dataset.type = type;
+      icon(el, type);
+    } else el.append("ALL");
+  }
+}
 function order(p, target) {
   let field = g.fields.find((f) => dist(f, p) < 34);
   let troops = selected.filter((u) => u.speed);
   if (!troops.length) return toast("Select mobile units first");
   troops.forEach((u, j) => {
-    u.move = u.target = u.field = null;
-    if (field && !u.damage) u.field = field;
+    u.repair = u.move = u.target = u.field = null;
+    if (
+      u.type === "Welder" &&
+      target &&
+      !target.side &&
+      !target.speed &&
+      target.hp < target.max
+    )
+      u.repair = target;
+    else if (field && u.type === "Harvester") u.field = field;
     else if (target?.side && u.damage) u.target = target;
     else {
       const a = j * 2.4,
@@ -543,11 +676,13 @@ function order(p, target) {
     }
   });
   toast(
-    field && troops.some((u) => !u.damage)
-      ? "Harvest " + field.type
-      : target?.side
-        ? "Attack " + target.type
-        : "Moving",
+    troops.some((u) => u.repair)
+      ? "Repair " + target.type
+      : field && troops.some((u) => u.type === "Harvester")
+        ? "Harvest " + field.type
+        : target?.side
+          ? "Attack " + target.type
+          : "Moving",
   );
 }
 function point(e) {
@@ -608,7 +743,16 @@ field.onpointerup = (e) => {
   let hit = g.units
     .filter((u) => dist(u, p) < Math.max(u.r * 1.2, 16))
     .sort((a, b) => dist(a, p) - dist(b, p))[0];
-  if (d.button === 2) return order(p, hit);
+  if (
+    d.button === 2 ||
+    ((squad || e.pointerType === "touch") &&
+      hit &&
+      !hit.side &&
+      !hit.speed &&
+      hit.hp < hit.max &&
+      selected.some((u) => u.type === "Welder"))
+  )
+    return order(p, hit);
   if (hit && !hit.side) {
     selected =
       squad && hit.speed && hit.damage
@@ -630,8 +774,10 @@ window.onkeydown = (e) => {
   }
   keys[k] = true;
   if (k === "escape") {
-    if (rally || placing) rally = placing = null;
-    else pause();
+    if (rally || placing || preview.type) {
+      rally = placing = preview.type = null;
+      hud();
+    } else pause();
   }
   if (k === "h") {
     selected = [g.sides[0].home];
@@ -696,5 +842,6 @@ function loop(now) {
 }
 await ready;
 prepare();
+setupGroups();
 menu();
 requestAnimationFrame(loop);
