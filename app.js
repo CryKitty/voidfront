@@ -1,0 +1,571 @@
+import { Game, missions, names, rank, specs, dist } from "./engine.js";
+import { ready, prepare, sprites, terrain, draw } from "./art.js";
+const $ = (id) => document.getElementById(id),
+  field = $("field"),
+  ctx = field.getContext("2d"),
+  map = $("map"),
+  mini = map.getContext("2d");
+let xp = Number(localStorage.voidXP) || 0,
+  squad =
+    (localStorage.voidMode ||
+      (navigator.maxTouchPoints ? "Squad" : "Classic")) === "Squad";
+let g,
+  mission,
+  hard = false,
+  running = false,
+  cam = { x: 0, y: 0 },
+  selected = [],
+  groups = {},
+  placing,
+  pointer,
+  drag,
+  tab,
+  notice,
+  keys = {},
+  last = 0;
+const clock = (t) =>
+  [Math.floor(t / 60), Math.floor(t % 60)]
+    .map((x) => String(x).padStart(2, "0"))
+    .join(":");
+function button(parent, label, fn, active = false) {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.onclick = fn;
+  b.classList.toggle("active", active);
+  $(parent).append(b);
+  return b;
+}
+function screen(title, info, options) {
+  running = false;
+  drag = null;
+  keys = {};
+  $("overlay").hidden = false;
+  $("overlay").className = g ? "paused" : "";
+  $("panel").innerHTML =
+    "<small>⩔ &nbsp; COMMANDER &nbsp; / &nbsp; RANK " +
+    rank(xp) +
+    "</small>" +
+    (title === "VOIDFRONT" ? "<h1>VOIDFRONT</h1>" : "<h2>" + title + "</h2>") +
+    "<p>" +
+    info +
+    "</p>";
+  for (let [label, fn, locked] of options)
+    button("panel", label, fn).disabled = !!locked;
+  $("overlay").scrollTop = 0;
+}
+function menu() {
+  g = null;
+  $("battle").hidden = true;
+  screen("VOIDFRONT", "<small>TACTICAL COMMAND &nbsp; // &nbsp; 01</small>", [
+    ["▶  Deploy", modes],
+    ["Commander Rank", progress],
+    ["Settings & Controls", settings],
+  ]);
+  $("panel").insertAdjacentHTML("beforeend", '<div id="banner"></div>');
+}
+function progress() {
+  screen(
+    "Commander Rank",
+    xp +
+      " XP · " +
+      (100 - (xp % 100)) +
+      ' to next rank<progress max="100" value="' +
+      (xp % 100) +
+      '"></progress><br>Earn XP for time in combat and match results.<br><br>' +
+      [
+        "Mission 1 · First Light",
+        "Tier II damage & armor",
+        "Siege Coil",
+        "Hard AI",
+        "Mission 2 · Black Ridge",
+      ]
+        .map((s, i) => (rank(xp) > i ? "◆ " : "◇ ") + (i + 1) + " &nbsp; " + s)
+        .join("<br>"),
+    [["Back", menu]],
+  );
+}
+function modes() {
+  screen("Select mode", "Destroy the eastern HQ. Protect yours.", [
+    ["Skirmish · 10–15 min", () => start("Skirmish")],
+    ["Blitz · 5 min", () => start("Blitz")],
+    ["Endurance · survive", () => start("Endurance")],
+    ["Campaign", campaign],
+    [
+      "AI / " + (rank(xp) < 4 ? "Hard at rank 4" : hard ? "Hard" : "Standard"),
+      () => {
+        hard = !hard;
+        modes();
+      },
+      rank(xp) < 4,
+    ],
+    ["Back", menu],
+  ]);
+}
+function campaign() {
+  screen(
+    "Campaign",
+    "Kestrel sector",
+    missions
+      .map((m) => [
+        m.name + (rank(xp) < m.rank ? " · Rank " + m.rank : ""),
+        () =>
+          screen(m.name, m.text, [
+            ["Begin mission", () => start("Campaign", m)],
+            ["Back", campaign],
+          ]),
+        rank(xp) < m.rank,
+      ])
+      .concat([["Back", modes]]),
+  );
+}
+function settings() {
+  screen(
+    "Controls",
+    (squad
+      ? "Tap a unit for its squad. Tap ground to move or an enemy to attack. Drag to pan."
+      : "Drag a selection box or click a unit. Right-click to move or attack. On touch, tap a destination. Middle-drag or WASD to pan. Ctrl + 1–3 saves groups, 1–3 recalls.") +
+      "<br><br>Tap the map to jump. Select harvesters and order them to blue ore or purple plasma. Build near your structures. Prices show ore / plasma.<br><br>B build · T train · U support · Q select army · H home · Esc pause / cancel",
+    [
+      [
+        squad ? "Squad → Switch to Classic" : "Classic → Switch to Squad",
+        () => {
+          squad = !squad;
+          localStorage.voidMode = squad ? "Squad" : "Classic";
+          settings();
+        },
+      ],
+      ["Back", g ? pause : menu],
+    ],
+  );
+}
+function pause() {
+  screen("Paused", g.mode + " / " + clock(g.time / g.rate), [
+    ["Resume", resume],
+    ["Settings & Controls", settings],
+    [
+      "Return to menu · forfeit",
+      () =>
+        screen("Withdraw?", "This match will end without XP.", [
+          ["Withdraw", menu],
+          ["Resume", resume],
+        ]),
+    ],
+  ]);
+}
+function resume() {
+  running = true;
+  $("overlay").hidden = true;
+  last = performance.now();
+}
+function finish() {
+  const seconds = Math.floor(g.time / g.rate),
+    gain = Math.floor(seconds / 6) + (g.result === "Victory" ? 100 : 40),
+    old = rank(xp);
+  xp += gain;
+  localStorage.voidXP = xp;
+  screen(
+    g.endless ? "Signal lost" : g.result,
+    (g.endless ? "Survived " : "Match time ") +
+      clock(seconds) +
+      " · " +
+      g.wave +
+      " waves<br>+" +
+      gain +
+      " XP" +
+      (old < rank(xp) ? " · Rank advanced" : ""),
+    [
+      ["Play again", () => start(g.mode, mission)],
+      ["Main menu", menu],
+    ],
+  );
+}
+function toast(s) {
+  $("toast").textContent = s;
+  clearTimeout(notice);
+  notice = setTimeout(() => ($("toast").textContent = ""), 2400);
+}
+function start(mode, m) {
+  mission = m;
+  g = new Game(mode, rank(xp), hard || m?.hard);
+  g.land = terrain(g.w, g.h);
+  $("battle").hidden = false;
+  selected = [g.sides[0].home];
+  groups = {};
+  placing = pointer = null;
+  resize();
+  center({ x: 240, y: g.h / 2 });
+  openTab("Build");
+  resume();
+  toast(squad ? "Squad · Tap to command" : "Classic · Right-click to command");
+}
+function resize() {
+  if (!g) return;
+  const ratio = field.clientWidth / field.clientHeight;
+  field.height = Math.round(
+    Math.min(g.h, Math.max(235, Math.min(460, 790 / ratio))),
+  );
+  field.width = Math.round(field.height * ratio);
+  ctx.imageSmoothingEnabled = false;
+  clamp();
+}
+function clamp() {
+  for (let [k, size, view] of [
+    ["x", g.w, field.width],
+    ["y", g.h, field.height],
+  ])
+    cam[k] =
+      view > size
+        ? (size - view) / 2
+        : Math.max(0, Math.min(size - view, cam[k]));
+}
+function center(p) {
+  cam.x = p.x - field.width / 2;
+  cam.y = p.y - field.height / 2;
+  clamp();
+}
+window.onresize = resize;
+const descriptions = [
+  "Command & training",
+  "Faster income · drop-off",
+  "Infantry production",
+  "Vehicle production",
+  "Supply +8",
+  "Base defense",
+  "Research & heavy units",
+  "Gather resources",
+  "Line infantry",
+  "Anti-armor",
+  "Fast flanker",
+  "Heavy mech",
+  "Artillery",
+  "Damage +23%",
+  "Armor +15%",
+  "Damage +23%",
+  "Armor +15%",
+];
+function icon(parent, t) {
+  if (!sprites[t]) return;
+  const img = sprites[t],
+    c = img.cloneNode();
+  c.getContext("2d").drawImage(img, 0, 0);
+  parent.append(c);
+}
+function openTab(name) {
+  tab = name;
+  placing = null;
+  $("tabs").replaceChildren();
+  $("actions").replaceChildren();
+  for (let n of ["Build", "Train", "Support"])
+    button("tabs", n, () => openTab(n), n === tab);
+  const range =
+    tab === "Build"
+      ? names.slice(0, 7)
+      : tab === "Train"
+        ? names.slice(7, 13)
+        : names.slice(13);
+  for (let t of range) {
+    const b = button("actions", "", () => {
+      let error = g.check(t);
+      if (error) return toast(error);
+      if (tab === "Build") {
+        placing = placing === t ? null : t;
+        return;
+      }
+      g.buy(t);
+      if (tab === "Train") selected = [g.own(0).find((u) => u.job?.t === t)];
+      toast(t + (tab === "Train" ? " in production" : " researched"));
+    });
+    b.dataset.type = t;
+    icon(b, t);
+    b.insertAdjacentHTML(
+      "beforeend",
+      "<div>" + t + "</div><span>" + specs[t].slice(0, 2).join("/") + "</span>",
+    );
+  }
+}
+function objective() {
+  if (placing)
+    return "Place " + placing + " inside radius · tap its button to cancel";
+  const own = g.own(0),
+    has = (t) => own.some((u) => u.type === t);
+  if (mission) {
+    if (!g.sides[0].mined)
+      return "01 / Trucks auto-harvest blue ore and violet plasma";
+    if (!has("Refinery"))
+      return "02 / Build a Refinery beside the crystals to boost income";
+    if (!has("Barracks")) return "03 / Build a Barracks for infantry";
+    if (own.filter((u) => u.damage && u.speed).length < 6)
+      return "04 / Train six soldiers · Supply Depots add 8 capacity";
+    if (!has("Factory")) return "05 / Build a Factory to unlock vehicles";
+    if (!has("Tech Lab"))
+      return "06 / Build a Tech Lab, then research via Support";
+    if (!g.sides[0].tech.length)
+      return "07 / Research Damage or Armor in Support";
+    return "08 / Select your army · jump east on map · attack red HQ";
+  }
+  return g.endless
+    ? "Hold HQ · Wave " +
+        g.wave +
+        " · Next " +
+        clock(Math.max(0, (g.next - g.time) / g.rate))
+    : "Destroy enemy HQ  →  " + (g.wave ? "Wave " + g.wave : "");
+}
+function hud() {
+  let b = g.sides[0];
+  $("ore").textContent = "◆ ORE " + Math.floor(b.ore);
+  $("gas").textContent = "⬢ PLASMA " + Math.floor(b.plasma);
+  $("cap").textContent = "SUP " + g.supply(0).join("/");
+  $("clock").textContent = clock(g.time / g.rate);
+  $("hint").textContent = objective();
+  for (let el of $("actions").children) {
+    let t = el.dataset.type,
+      error = g.check(t);
+    el.classList.toggle("dim", !!error);
+    el.classList.toggle("active", placing === t);
+    el.title = descriptions[names.indexOf(t)] + (error ? " · " + error : "");
+    el.lastChild.textContent =
+      error === "Researched"
+        ? "✓"
+        : error?.startsWith("Rank")
+          ? error
+          : specs[t].slice(0, 2).join("/");
+  }
+  selected = selected.filter((u) => u.hp > 0);
+  let u = selected[0],
+    panel = $("selection");
+  panel.replaceChildren();
+  if (!u) {
+    panel.textContent = "No selection";
+    return;
+  }
+  icon(panel, u.type === "Trooper" ? "Pilot" : u.type);
+  let hp = Math.ceil(selected.reduce((a, v) => a + v.hp, 0)),
+    max = selected.reduce((a, v) => a + v.max, 0);
+  let info = u.job
+    ? u.job.t + " " + Math.ceil(u.job.left / g.rate) + "s"
+    : u.field
+      ? "Mining " + u.field.type
+      : descriptions[names.indexOf(u.type)];
+  panel.insertAdjacentHTML(
+    "beforeend",
+    "<div>" +
+      (selected.length > 1 ? selected.length + " selected" : u.type) +
+      "<small>" +
+      info +
+      "</small>HP " +
+      hp +
+      "/" +
+      max +
+      '<progress value="' +
+      hp +
+      '" max="' +
+      max +
+      '"></progress></div>',
+  );
+}
+function radar() {
+  mini.fillStyle = "#050707";
+  mini.fillRect(0, 0, 240, 170);
+  mini.save();
+  mini.scale(240 / g.w, 170 / g.h);
+  mini.drawImage(g.land, 0, 0);
+  for (let u of [...g.fields, ...g.units]) {
+    mini.fillStyle =
+      u.type === "Ore"
+        ? "#6188ff"
+        : u.type === "Plasma"
+          ? "#ce75ff"
+          : u.side
+            ? "#ff4545"
+            : "#95eb52";
+    let r = u.speed ? 8 : 16;
+    mini.fillRect(u.x - r, u.y - r, r * 2, r * 2);
+  }
+  mini.strokeStyle = "#eee";
+  mini.lineWidth = 5;
+  mini.strokeRect(cam.x, cam.y, field.width, field.height);
+  mini.restore();
+}
+map.onpointerdown = (e) => {
+  map.setPointerCapture(e.pointerId);
+  center({
+    x: (e.offsetX / map.clientWidth) * g.w,
+    y: (e.offsetY / map.clientHeight) * g.h,
+  });
+};
+map.onpointermove = (e) => {
+  if (map.hasPointerCapture(e.pointerId)) map.onpointerdown(e);
+};
+function visible(u) {
+  return (
+    u.x >= cam.x &&
+    u.x <= cam.x + field.width &&
+    u.y >= cam.y &&
+    u.y <= cam.y + field.height
+  );
+}
+function army() {
+  placing = null;
+  selected = g
+    .own(0)
+    .filter((u) => u.speed && u.damage && (!squad || visible(u)));
+  toast(selected.length + " combat units");
+}
+$("pause").onclick = pause;
+$("all").onclick = army;
+function order(p, target) {
+  let field = g.fields.find((f) => dist(f, p) < 34);
+  let troops = selected.filter((u) => u.speed);
+  if (!troops.length) return toast("Select mobile units first");
+  troops.forEach((u, j) => {
+    u.move = u.target = u.field = null;
+    if (field && !u.damage) u.field = field;
+    else if (target?.side && u.damage) u.target = target;
+    else {
+      const a = j * 2.4,
+        r = troops.length === 1 ? 0 : 13 * Math.sqrt(j);
+      u.move = { x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r };
+    }
+  });
+  toast(
+    field && troops.some((u) => !u.damage)
+      ? "Harvest " + field.type
+      : target?.side
+        ? "Attack " + target.type
+        : "Moving",
+  );
+}
+function point(e) {
+  return {
+    x: cam.x + (e.offsetX * field.width) / field.clientWidth,
+    y: cam.y + (e.offsetY * field.height) / field.clientHeight,
+  };
+}
+field.oncontextmenu = (e) => e.preventDefault();
+field.onpointerdown = (e) => {
+  field.setPointerCapture(e.pointerId);
+  pointer = point(e);
+  drag = {
+    ...pointer,
+    cam: { ...cam },
+    pan: squad || e.button === 1,
+    button: e.button,
+  };
+};
+field.onpointermove = (e) => {
+  pointer = point(e);
+  if (drag?.pan) {
+    cam.x += drag.x - pointer.x;
+    cam.y += drag.y - pointer.y;
+    clamp();
+  }
+};
+field.onpointercancel = () => (drag = null);
+field.onpointerup = (e) => {
+  if (!drag) return;
+  let d = drag,
+    p = point(e);
+  drag = null;
+  if (d.pan && dist(cam, d.cam) > 5) return;
+  if (placing) {
+    if (d.button === 2) {
+      placing = null;
+      return;
+    }
+    let err = g.buy(placing, 0, p);
+    if (err) return toast(err);
+    selected = [g.units.at(-1)];
+    placing = null;
+    return;
+  }
+  if (!d.pan && d.button === 0 && dist(p, d) > 6) {
+    selected = g
+      .own(0)
+      .filter(
+        (u) =>
+          u.speed &&
+          (u.x - p.x) * (u.x - d.x) <= 0 &&
+          (u.y - p.y) * (u.y - d.y) <= 0,
+      );
+    return;
+  }
+  let hit = g.units
+    .filter((u) => dist(u, p) < Math.max(u.r * 1.2, 16))
+    .sort((a, b) => dist(a, p) - dist(b, p))[0];
+  if (d.button === 2) return order(p, hit);
+  if (hit && !hit.side) {
+    selected =
+      squad && hit.speed
+        ? g.own(0).filter((u) => u.type === hit.type && visible(u))
+        : [hit];
+    if (!hit.speed)
+      openTab(
+        hit.type === "Tech Lab"
+          ? "Support"
+          : ["HQ", "Barracks", "Factory"].includes(hit.type)
+            ? "Train"
+            : "Build",
+      );
+  } else if (squad || e.pointerType === "touch") order(p, hit);
+  else selected = [];
+};
+window.onkeydown = (e) => {
+  if (!running) return;
+  let k = e.key.toLowerCase();
+  if (["1", "2", "3"].includes(k)) {
+    e.preventDefault();
+    if (e.ctrlKey) groups[k] = selected.slice();
+    else selected = groups[k] || [];
+    return;
+  }
+  keys[k] = true;
+  if (k === "escape") {
+    if (placing) placing = null;
+    else pause();
+  }
+  if (k === "h") center(g.sides[0].home);
+  if (k === "q") army();
+  if ("btu".includes(k)) openTab({ b: "Build", t: "Train", u: "Support" }[k]);
+};
+window.onkeyup = (e) => delete keys[e.key.toLowerCase()];
+window.onblur = () => {
+  if (running) pause();
+};
+let refresh = 0,
+  alarm = 0;
+function loop(now) {
+  requestAnimationFrame(loop);
+  if (!running) return;
+  let dt = Math.min(0.12, (now - last) / 1000);
+  last = now;
+  cam.x += dt * 380 * ((keys.d || 0) - (keys.a || 0));
+  cam.y += dt * 380 * ((keys.s || 0) - (keys.w || 0));
+  clamp();
+  const before = g.sides[0].home.hp,
+    wave = g.wave;
+  g.tick(dt);
+  if (g.wave !== wave) toast("Wave " + g.wave + " inbound");
+  if (before > g.sides[0].home.hp && now > alarm) {
+    toast("HQ under attack");
+    alarm = now + 6000;
+  }
+  if (g.result) return finish();
+  draw(
+    ctx,
+    g,
+    cam,
+    selected,
+    placing,
+    pointer,
+    drag && !drag.pan && drag.button === 0 ? drag : null,
+  );
+  if (now > refresh) {
+    hud();
+    radar();
+    refresh = now + 140;
+  }
+}
+await ready;
+prepare();
+menu();
+requestAnimationFrame(loop);

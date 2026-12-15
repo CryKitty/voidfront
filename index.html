@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta
+    name="viewport"
+    content="width=device-width,initial-scale=1,viewport-fit=cover"
+  />
+  <title>VOIDFRONT</title>
+  <link rel="stylesheet" href="style.css" />
+  <body>
+    <main id="battle" hidden>
+      <header>
+        <strong>⩔ VOIDFRONT</strong><span id="clock"></span><b id="ore"></b
+        ><b id="gas"></b><b id="cap"></b
+        ><button id="pause" aria-label="Pause">II</button>
+      </header>
+      <section>
+        <canvas id="field"></canvas>
+        <div id="hint"></div>
+        <div id="toast"></div>
+        <button id="all">SELECT ALL</button>
+      </section>
+      <footer>
+        <canvas width="240" height="170" id="map"></canvas>
+        <article id="selection"></article>
+        <aside>
+          <nav id="tabs"></nav>
+          <div id="actions"></div>
+        </aside>
+      </footer>
+    </main>
+    <div id="overlay"><div id="panel">INITIALIZING…</div></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
