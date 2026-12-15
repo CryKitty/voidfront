@@ -21,17 +21,14 @@ export const research = names.filter((t) => !specs[t][2]);
 export const queueCap = 5;
 export const buildSeconds = (ore, plasma) => Math.sqrt(ore + plasma) - 1;
 export const progress = (job) => 1 - job.left / job.total;
-export class OrderPreview {
-  select(type, issue) {
-    if (this.type !== type) {
-      this.type = type;
-      return;
-    }
-    issue();
-  }
-}
+export { OrderPreview } from "./controls.js";
 export class Game {
-  constructor(mode, level = 1, hard = false) {
+  constructor(
+    mode,
+    level = 1,
+    hard = false,
+    seed = Math.floor(Math.random() * 2 ** 32),
+  ) {
     this.mode = mode;
     this.rank = level;
     this.hard = hard;
@@ -50,7 +47,7 @@ export class Game {
     this.numbers = [];
     if (mode === "Hero Clash") {
       this.rate = 1;
-      this.clash = new Clash(this);
+      this.clash = new Clash(this, seed);
       return;
     }
     this.sides = [0, 1].map((i) => {

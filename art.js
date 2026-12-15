@@ -1,3 +1,4 @@
+import { channelSeconds } from "./clash.js";
 import { makeSprites, activeSprite } from "./sprites.js";
 import { tile } from "./terrain.js";
 import { names } from "./engine.js";
@@ -237,10 +238,10 @@ export function draw(c, g, cam, selected, placing, pointer, box) {
   }
   for (let u of [...g.units].sort((a, b) => a.y - b.y)) {
     const { x, y, type, r } = u,
-      color = u.side ? "#fa4145" : "#95ee54";
+      color = u.side === 2 ? "#ffa340" : u.side ? "#fa4145" : "#95ee54";
     if (x < cam.x - 90 || x > cam.x + c.canvas.width + 90) continue;
     let img = activeSprite(u, time, sprites[u.load ? "Loaded" : type]),
-      w = r * (u.speed ? 3 : type === "HQ" ? 2.65 : 3),
+      w = type === "Hero" ? 102 : r * (u.speed ? 3 : type === "HQ" ? 2.65 : 3),
       h = (w * img.height) / img.width;
     c.fillStyle = "#0008";
     c.beginPath();
@@ -281,7 +282,7 @@ export function draw(c, g, cam, selected, placing, pointer, box) {
       c.fillStyle = "#a89d87";
       c.fillRect(w * 0.25, -h * 0.62, w * 0.56, 3);
     }
-    if (!u.speed || u.side) {
+    if (!u.speed || (u.side && type !== "Hero" && u.side !== 2)) {
       c.fillStyle = color;
       c.fillRect(-w * 0.14, -h * 0.44, w * 0.28, 3);
     }
@@ -290,6 +291,37 @@ export function draw(c, g, cam, selected, placing, pointer, box) {
     c.fillStyle = color;
     c.fillRect(-r, -h * 0.85 - 6, (r * 2 * u.hp) / u.max, 2);
     c.restore();
+    if (type === "Hero") {
+      const side = g.sides[u.side],
+        tint = u.side ? "#ff6f54" : "#60ffe3";
+      const meter = (yy, f) => {
+        c.fillStyle = "#080d12";
+        c.fillRect(x - 31, yy, 62, 6);
+        c.fillStyle = tint;
+        c.fillRect(x - 30, yy + 1, 60 * f, 4);
+      };
+      if (u.queue.length) meter(y + 15, 1 - u.queue[0].left / u.queue[0].total);
+      if (
+        side.channel > 0 &&
+        Math.hypot(
+          x - g.sides[1 - u.side].anchor.x,
+          y - g.sides[1 - u.side].anchor.y,
+        ) <= 88
+      ) {
+        meter(y + 23, side.channel / channelSeconds);
+        ring(u, 39 + Math.sin(time * 7) * 5, tint);
+        for (let j = 0; j < 10; j++) {
+          const a = (j * Math.PI) / 5 + time * 3;
+          c.fillStyle = tint;
+          c.fillRect(
+            x + Math.cos(a) * 35,
+            y + Math.sin(a) * 14 - ((time * 44 + j * 9) % 85),
+            2,
+            8,
+          );
+        }
+      }
+    }
   }
   for (const u of selected) {
     if (u.destinationPoint) {

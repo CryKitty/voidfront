@@ -618,3 +618,112 @@ aside:has(nav:empty) {
     max-width: 58%;
   }
 }
+
+/* Cost glyphs use the same key as the resource labels. */
+#ore,
+#gas {
+  position: relative;
+}
+.delta {
+  position: absolute;
+  pointer-events: none;
+  left: 50%;
+  bottom: 100%;
+  font: bold 13px monospace;
+  text-shadow:
+    1px 1px 2px black,
+    -1px -1px 2px black;
+  animation: income 1450ms linear forwards;
+}
+.delta.spent {
+  color: #e6a4a1;
+}
+@keyframes income {
+  0% {
+    transform: translate(-50%, -4px);
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50px);
+    opacity: 0;
+  }
+}
+#actions {
+  gap: 3px;
+  min-width: 0;
+}
+#actions button {
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 99px;
+  height: clamp(48px, 7dvh, 58px);
+  padding: 1px;
+  font-size: 11px;
+  line-height: 1.05;
+}
+#actions canvas {
+  max-height: 26px;
+}
+.price {
+  display: flex;
+  gap: 2px;
+  white-space: nowrap;
+  font-size: 10px;
+  letter-spacing: -0.4px;
+}
+.price span:first-child {
+  color: #82ebd4;
+}
+#actions em {
+  font-size: 9px;
+  line-height: 1;
+}
+#actions button:is(:disabled, [aria-disabled="true"]) .price {
+  filter: none;
+}
+#controls:has(.chevron) {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+#controls:has(.chevron) button,
+#flag {
+  min-width: 44px;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+}
+#controls .chevron {
+  font-size: 24px;
+}
+#controls:has(#flag:nth-child(3)) {
+  grid-template-columns: 58px 44px;
+}
+#controls:has(#flag:only-child) {
+  grid-template-columns: 44px;
+  grid-auto-rows: 44px;
+}
+#controls:has(#flag:nth-child(3)) #flag {
+  height: 44px;
+}
+@media (max-width: 400px), (min-width: 600px) and (max-width: 800px) {
+  #actions button {
+    font-size: 9px;
+  }
+  .price {
+    font-size: 9px;
+    letter-spacing: -0.6px;
+  }
+  #controls:has(.chevron) button {
+    font-size: 10px;
+  }
+  #controls:has(.chevron) .chevron {
+    font-size: 23px;
+  }
+}
+.techIcon {
+  font: 14px/1 monospace;
+  color: #8edbc6;
+}
